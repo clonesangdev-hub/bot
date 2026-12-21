@@ -1,0 +1,21 @@
+{
+  "active": {
+    "fish_id": "ca_thanh_long",
+    "kg": 21.6,
+    "id": "cjmy8",
+    "level": 100,
+    "exp": 0,
+    "hp": 4025,
+    "wins": 8,
+    "losses": 4,
+    "inventory": {
+      "thuoc-hoi-ca": 3,
+      "tom-kho": 12,
+      "rong-bien-than": 56477
+    },
+    "mutation": "vay-bac",
+    "lastFeed": 1785260924571
+  },
+  "storage": [],
+  "food": {}
+}

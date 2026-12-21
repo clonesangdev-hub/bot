@@ -1,0 +1,41 @@
+BỎ ẢNH BẠN TỰ VẼ VÀO THẲNG THƯ MỤC NÀY (YoYoCards/), CÙNG CẤP VỚI yoyo.py
+tức: src/command/games/YoYoCards/
+Code tự động dò file theo ĐÚNG TÊN bên dưới (theo card_id thật, không theo
+số thứ tự/tên tiếng Anh gốc). Định dạng nhận: .png .jpg .jpeg .webp
+Ảnh không cần đúng tỉ lệ, code tự crop-to-fill vừa khung thẻ.
+Thẻ nào CHƯA có ảnh -> code tự vẽ art bằng thuật toán, không lỗi.
+========================================================================
+-- THẦN THOẠI TỐI THƯỢNG (MYTHIC, phát sáng MẠNH nhất) --
+  (chưa có thẻ nào — cho mình biết muốn nâng cấp thẻ nào lên bậc này,
+   mình sẽ thêm vào CARD_DB; tên file dự kiến vd "blue_eyes_mythic.jpg"
+   nếu muốn giữ riêng biệt với bản SSR gốc của cùng 1 thẻ)
+-- HUYỀN THOẠI / THẦN THOẠI (SSR, phát sáng) --
+  001. blue_eyes.jpg        <- "Rồng Trắng Mắt Xanh"
+  002. dark_magician.jpg    <- "Pháp Sư Bóng Tối"
+  003. exodia.jpg           <- "Cấm Vật Exodia"
+  004. slifer.jpg           <- "Thiên Long Slifer"
+  005. obelisk.jpg          <- "Thần Trừng Phạt Obelisk"
+  006. winged_ra.jpg        <- "Thần Long Có Cánh Ra"
+-- Truyền Kỳ (S) --
+  007. red_eyes.jpg         <- "Hắc Long Mắt Đỏ"
+  008. magician_girl.jpg    <- "Nữ Pháp Sư Bóng Tối"
+  009. black_luster.jpg     <- "Chiến Binh Hắc Ánh"
+  010. buster_blader.jpg    <- "Kiếm Sĩ Diệt Long"
+-- Siêu Hiếm (A) --
+  011. jinzo.jpg            <- "Cơ Giới Nhân Jinzo"
+  012. cyber_dragon.jpg     <- "Rồng Cơ Khí"
+  013. gearfried.jpg        <- "Thiết Giáp Kỵ Sĩ"
+  014. summoned_skull.jpg   <- "Đầu Lâu Triệu Hồi"
+  015. harpie_lady.jpg      <- "Nữ Yêu Harpie"
+-- Hiếm (B) --
+  016. celtic_guardian.jpg  <- "Vệ Binh Celtic"
+  017. baby_dragon.jpg      <- "Long Ấu Sủng"
+  018. mystical_elf.jpg     <- "Yêu Tinh Huyền Bí"
+  019. gaia_knight.jpg      <- "Hiệp Sĩ Gaia"
+  020. feral_imp.jpg        <- "Tiểu Ma Man Rợ"
+-- Thường (C) --
+  021. petit_dragon.jpg     <- "Ấu Long Nhỏ"
+  022. swordsman_land.jpg   <- "Kiếm Sĩ Xứ Sao"
+  023. mystic_clown.jpg     <- "Tiểu Hề Huyền Bí"
+  024. battle_ox.jpg        <- "Chiến Ngưu"
+  025. winged_kuriboh.jpg   <- "Kuriboh Cánh"

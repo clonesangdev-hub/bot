@@ -1,0 +1,142 @@
+import os
+import json
+import time
+import threading
+from app.core.index import *
+STATE_PATH   = os.path.join("data", "stping_state.json")
+_lock        = threading.Lock()
+_TICK_SEC    = 5
+_loop_started = False
+_loop_lock    = threading.Lock()
+def _load_state():
+    with _lock:
+        if not os.path.exists(STATE_PATH):
+            return {}
+        try:
+            with open(STATE_PATH, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            logger.error(f"[stping] Failed to read {STATE_PATH}: {e}")
+            return {}
+def _save_state(state):
+    with _lock:
+        try:
+            os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+            with open(STATE_PATH, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            logger.error(f"[stping] Failed to write {STATE_PATH}: {e}")
+def _is_enabled(threadId):
+    return bool(_load_state().get(str(threadId), False))
+def _set_enabled(threadId, value):
+    state = _load_state()
+    state[str(threadId)] = bool(value)
+    _save_state(state)
+def _set_enabled_all(this, value):
+    try:
+        group_ids = [str(g) for g in this.fetchAllGroups().gridVerMap.keys()]
+    except Exception as e:
+        logger.error(f"[stping] fetchAllGroups lỗi: {e}")
+        return 0
+    state = _load_state()
+    for gid in group_ids:
+        state[gid] = bool(value)
+    _save_state(state)
+    return len(group_ids)
+def _utf16_len(s):
+    return len(s.encode("utf-16-le")) // 2
+def _tag_send(self, data, userId, threadId, type, title, body, title_color="2ecc71"):
+    _map = {"FAILED": ("r", "ERROR"), "SUCCESS": ("gr", "SUCCESS"), "WARRING": ("yl", "WARNING"), "WARNING": ("yl", "WARNING")}
+    color, title_key = _map.get(title, ("yl", title or "WARNING"))
+    try:
+        self.replyMessageStyle(body, data, threadId, type, color=color, title=title_key, userId=userId)
+    except Exception as e:
+        logger.error(f"[stping] gửi tin lỗi: {e}")
+        try:
+            self.send(Message(text=f"{title_key}\n{body}"), threadId, type)
+        except Exception:
+            pass
+def _typing_loop(self):
+    while True:
+        try:
+            state = _load_state()
+            enabled_ids = [gid for gid, v in state.items() if v]
+            for gid in enabled_ids:
+                try:
+                    self.setTyping(gid, ThreadType.GROUP)
+                except Exception as e:
+                    logger.error(f"[stping] setTyping lỗi (thread {gid}): {e}")
+        except Exception as e:
+            logger.error(f"[stping] vòng lặp nền lỗi: {e}")
+        time.sleep(_TICK_SEC)
+def _ensure_loop_started(self):
+    global _loop_started
+    with _loop_lock:
+        if _loop_started:
+            return
+        _loop_started = True
+        t = threading.Thread(target=_typing_loop, args=(self,), daemon=True)
+        t.start()
+def stpingCommand(self, message, data, userId, threadId, type):
+    _ensure_loop_started(self)
+    text = getattr(message, "text", None) or ""
+    args = text.split()[1:]
+    sub  = args[0].lower() if args else ""
+    if sub == "":
+        _tag_send(
+            self, data, userId, threadId, type,
+            "WARRING",
+            f"Use {self.prefix}stping on/off/all to fake typing",
+            title_color="f1c40f",
+        )
+        return
+    if self.permissionLevel(userId, threadId) < PermissionLevel.GROUP_ADMIN.value:
+        _tag_send(
+            self, data, userId, threadId, type,
+            "FAILED",
+            "Cần quyền Group Admin trở lên để bật/tắt.",
+            title_color="e74c3c",
+        )
+        return
+    if sub == "on":
+        _set_enabled(threadId, True)
+        _tag_send(
+            self, data, userId, threadId, type,
+            "SUCCESS",
+            "Đã bật faketyping ở nhóm này.",
+            title_color="2ecc71",
+        )
+    elif sub == "off":
+        _set_enabled(threadId, False)
+        _tag_send(
+            self, data, userId, threadId, type,
+            "SUCCESS",
+            "Đã tắt faketyping ở nhóm này.",
+            title_color="2ecc71",
+        )
+    elif sub == "all":
+        count = _set_enabled_all(self, True)
+        _tag_send(
+            self, data, userId, threadId, type,
+            "SUCCESS",
+            f"Đã bật faketyping ở all nhóm ({count} nhóm).",
+            title_color="2ecc71",
+        )
+    else:
+        _tag_send(
+            self, data, userId, threadId, type,
+            "WARRING",
+            f"Use {self.prefix}stping on/off/all to fake typing",
+            title_color="f1c40f",
+        )
+def stpingIntercept(self, message, data, userId, threadId, type):
+    _ensure_loop_started(self)
+    return False
+dependencies = {
+    "name":        "stping",
+    "permission":  0,
+    "cooldown":    2,
+    "description": "Fake typing indicator (chạy nền liên tục). Use stping on/off/all to fake typing (Group Admin+ for on/off/all).",
+    "intercept":   stpingIntercept,
+    "main":        stpingCommand,
+}

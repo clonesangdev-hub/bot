@@ -1,0 +1,138 @@
+from app.library.packages import *
+import threading
+from threading import RLock
+from collections import OrderedDict
+
+sf = 'Data'
+file_lock = RLock()
+_PRETTY_JSON = os.environ.get("PRETTY_JSON") == "1"
+_MAX_SETTINGS_CACHE = 32
+_SETTINGS_CACHE: "OrderedDict[str, dict]" = OrderedDict()
+
+
+def _dump_json(obj, file):
+    if _PRETTY_JSON:
+        json.dump(obj, file, ensure_ascii=False, indent=4)
+    else:
+        json.dump(obj, file, ensure_ascii=False, separators=(",", ":"))
+
+
+def invalidate_settings_cache(uid=None):
+    with file_lock:
+        if uid is None:
+            _SETTINGS_CACHE.clear()
+        else:
+            _SETTINGS_CACHE.pop(str(uid), None)
+
+
+def read_settings(uid):
+    key = str(uid)
+    data_file_path = f"data/config/bot/{sf}-{key}.json"
+    with file_lock:
+        cached = _SETTINGS_CACHE.get(key)
+        if cached is not None:
+            _SETTINGS_CACHE.move_to_end(key)
+            return cached
+        try:
+            with open(data_file_path, 'r', encoding='utf-8') as file:
+                data = json.load(file)
+                if not isinstance(data, dict):
+                    data = {}
+        except (FileNotFoundError, json.JSONDecodeError):
+            data = {}
+        _SETTINGS_CACHE[key] = data
+        _SETTINGS_CACHE.move_to_end(key)
+        while len(_SETTINGS_CACHE) > _MAX_SETTINGS_CACHE:
+            _SETTINGS_CACHE.popitem(last=False)
+        return data
+
+
+def write_settings(uid, settings):
+    key = str(uid)
+    data_file_path = f"data/config/bot/{sf}-{key}.json"
+    with file_lock:
+        ensure_dir(os.path.dirname(data_file_path))
+        tmp_path = f"{data_file_path}.tmp.{threading.get_ident()}"
+        try:
+            with open(tmp_path, 'w', encoding='utf-8') as file:
+                _dump_json(settings, file)
+            os.replace(tmp_path, data_file_path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+            raise
+        if isinstance(settings, dict):
+            _SETTINGS_CACHE[key] = settings
+            _SETTINGS_CACHE.move_to_end(key)
+            while len(_SETTINGS_CACHE) > _MAX_SETTINGS_CACHE:
+                _SETTINGS_CACHE.popitem(last=False)
+
+
+def update_settings(uid, mutator_fn):
+    key = str(uid)
+    data_file_path = f"data/config/bot/{sf}-{key}.json"
+    with file_lock:
+        try:
+            with open(data_file_path, 'r', encoding='utf-8') as file:
+                settings = json.load(file)
+                if not isinstance(settings, dict):
+                    settings = {}
+        except (FileNotFoundError, json.JSONDecodeError):
+            settings = {}
+        settings = mutator_fn(settings) or settings
+        ensure_dir(os.path.dirname(data_file_path))
+        tmp_path = f"{data_file_path}.tmp.{threading.get_ident()}"
+        try:
+            with open(tmp_path, 'w', encoding='utf-8') as file:
+                _dump_json(settings, file)
+            os.replace(tmp_path, data_file_path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+            raise
+        if isinstance(settings, dict):
+            _SETTINGS_CACHE[key] = settings
+            _SETTINGS_CACHE.move_to_end(key)
+            while len(_SETTINGS_CACHE) > _MAX_SETTINGS_CACHE:
+                _SETTINGS_CACHE.popitem(last=False)
+        return settings
+
+
+def load_json(path, default=None):
+    if not os.path.exists(path):
+        return default if default is not None else {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default if default is not None else {}
+
+
+def save_json(path, data):
+    with file_lock:
+        parent = os.path.dirname(path)
+        if parent:
+            ensure_dir(parent)
+        tmp_path = f"{path}.tmp.{threading.get_ident()}"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                _dump_json(data, f)
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+            raise
+
+
+def ensure_dir(path: str):
+    if path:
+        os.makedirs(path, exist_ok=True)

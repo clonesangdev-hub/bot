@@ -1,0 +1,146 @@
+from .data import *
+from .qr import *
+from .config_sync import sync_config_into_logindb
+import signal
+
+
+def _register_signal_handlers():
+    def _handle_sig(signum, frame):
+        logger.info(f"Nhận tín hiệu dừng ({signum}), đang tắt bot an toàn...")
+        shutdown_event.set()
+    for sig_name in ("SIGTERM", "SIGINT"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, _handle_sig)
+            except Exception:
+                pass
+
+
+def _load_valid_items():
+    if not os.path.isfile(logindb):
+        return {"data": []}, []
+    raw = load_json(logindb)
+    if not isinstance(raw, dict) or not isinstance(raw.get("data"), list):
+        return {"data": []}, []
+    items = [
+        it for it in raw["data"]
+        if isinstance(it, dict)
+        and it.get("imei")
+        and isinstance(it.get("session_cookies"), dict)
+        and it["session_cookies"].get("zpw_sek")
+        and it.get("status") is True
+        and check_bot_expiration(it)
+    ]
+    return raw, items
+
+
+def main():
+    _register_signal_handlers()
+    ws_hub = None
+    ws_store = None
+    try:
+        from app.ws import ws_hub as _ws_hub, ws_store as _ws_store
+        ws_hub = _ws_hub
+        ws_store = _ws_store
+
+        # 1. Start unified WebSocket gateway FIRST so Render /health & /ws are immediately live.
+        port = ws_hub.start(host="0.0.0.0")
+        logger.info(f"[WS-Gateway] Đã mở tại http://0.0.0.0:{port}/ (ws: /ws | health: /health)")
+
+        # 2. Wire QR login manager -> WebSocket push + hot-start bot.
+        def _on_qr_state(snap: dict):
+            ws_hub.publish("qr", snap)
+            st = snap.get("status")
+            if st in ("generating", "waiting_scan", "waiting_confirm", "confirmed", "cancelled", "error"):
+                item = ws_store.record(direction="ev", kind=f"qr.{st}", text=snap.get("msg", ""))
+                ws_hub.publish("event", item)
+
+        def _on_qr_login(entry: dict):
+            def _boot_new():
+                ok, msg = start_bot_item(entry)
+                if ok:
+                    logger.login(f"[WS] Đã khởi động bot ngay sau khi quét QR: {msg}")
+                else:
+                    logger.error(f"[WS] Khởi động bot sau QR thất bại: {msg}")
+                ws_hub.publish("status", ws_hub.build_status())
+            threading.Thread(target=_boot_new, name="qr-hot-start", daemon=True).start()
+
+        qr_manager.set_callbacks(on_state=_on_qr_state, on_login=_on_qr_login)
+
+        def _on_expired(username, err_msg):
+            ws_hub.add_log("warn", f"Cookie hết hạn ({username}): {err_msg}")
+            ws_hub.publish("status", ws_hub.build_status())
+            if os.environ.get("AUTO_QR_ON_EXPIRE", "1") != "0" and not shutdown_event.is_set():
+                qr_manager.start(stop_event=shutdown_event)
+
+        set_expired_callback(_on_expired)
+
+        # 3. Sync optional env/config (zero cookies by default).
+        sync_config_into_logindb()
+
+        force_qr = ("--qr" in sys.argv) or (os.environ.get("FORCE_QR_LOGIN") == "1")
+        qr_on_demand = bool(os.environ.get("QR_ON_DEMAND") == "1" or os.environ.get("RENDER"))
+        data, valid_items = _load_valid_items()
+        save_config(data)
+
+        if force_qr or not valid_items:
+            if force_qr:
+                logger.login("Chế độ --qr: tạo mã QR mới đẩy qua WebSocket...")
+                qr_manager.start(stop_event=shutdown_event)
+            elif qr_on_demand:
+                logger.login("Chưa có cookie — chế độ QR_ON_DEMAND (0 request thừa). Mở URL Render để tự tạo QR!")
+            else:
+                logger.login("Chưa có cookie — sẵn sàng đăng nhập QR qua WebSocket!")
+                qr_manager.start(stop_event=shutdown_event)
+        else:
+            start_threads(valid_items)
+            ws_hub.publish("status", ws_hub.build_status())
+            if (
+                not has_started_listeners()
+                and has_expired_login()
+                and os.environ.get("AUTO_QR_ON_EXPIRE", "1") != "0"
+                and not shutdown_event.is_set()
+            ):
+                if qr_on_demand:
+                    logger.warning("Cookie cũ hết hạn — mở URL Render hoặc bấm 'Tạo QR mới' để đăng nhập lại (0 request thừa).")
+                else:
+                    logger.warning("Cookie cũ hết hạn — tự động tạo mã QR mới qua WebSocket...")
+                    qr_manager.start(stop_event=shutdown_event)
+
+        # 4. Stay alive indefinitely on Render/hosting (never exit on empty cookie).
+        while not shutdown_event.is_set():
+            time.sleep(1)
+    except KeyboardInterrupt:
+        logger.info("Đang dừng bot...")
+    except Exception as e:
+        logger.error(f"Lỗi trong quá trình khởi động: {e}")
+        import traceback
+        traceback.print_exc()
+    finally:
+        try:
+            qr_manager.cancel()
+        except Exception:
+            pass
+        clean()
+        try:
+            if ws_store is not None:
+                ws_store.flush(force=True)
+        except Exception:
+            pass
+        try:
+            from src.services.data.chatCounter import flush_all as _flush_cc
+            _flush_cc()
+        except Exception:
+            pass
+        try:
+            if ws_hub is not None:
+                ws_hub.stop()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    import atexit
+    atexit.register(clean)
+    main()

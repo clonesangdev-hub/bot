@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import os
+from collections import OrderedDict
+from pathlib import Path
+from typing import Optional, Tuple
+
+import numpy as np
+from PIL import Image, ImageFilter, ImageOps
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+GLOBAL_BG_PATH = str(_PROJECT_ROOT / "data" / "assets" / "global_bg.jpg")
+
+_CACHE_MAX = 32
+_BG_CACHE: "OrderedDict[tuple, Image.Image]" = OrderedDict()
+
+
+def get_global_bg_path() -> str:
+    """Return active global background path if file exists, else empty string."""
+    if os.path.isfile(GLOBAL_BG_PATH):
+        return GLOBAL_BG_PATH
+    return ""
+
+
+def clear_global_bg_cache() -> None:
+    """Clear cached processed global background canvases."""
+    _BG_CACHE.clear()
+
+
+def make_global_bg_canvas(
+    w: int,
+    h: int,
+    blur: int = 5,
+    dark_alpha: int = 152,
+    accent: Optional[Tuple[int, int, int]] = None,
+    accent_alpha: int = 20,
+    vignette: bool = True,
+    bg_path: str = "",
+) -> Optional[Image.Image]:
+    """Build a cover-cropped, softly blurred, dark-scrimmed RGBA canvas from global bg.
+
+    Returns a copy of the cached RGBA Image, or None if no background file is available.
+    """
+    w = int(w)
+    h = int(h)
+    if w <= 0 or h <= 0:
+        return None
+
+    effective = str(bg_path) if (bg_path and os.path.isfile(str(bg_path))) else get_global_bg_path()
+    if not effective:
+        return None
+
+    try:
+        mtime = os.path.getmtime(effective)
+    except OSError:
+        return None
+
+    accent_key = tuple(int(c) for c in accent[:3]) if accent else None
+    key = (
+        effective,
+        mtime,
+        w,
+        h,
+        int(blur),
+        int(dark_alpha),
+        accent_key,
+        int(accent_alpha),
+        bool(vignette),
+    )
+
+    cached = _BG_CACHE.get(key)
+    if cached is not None:
+        _BG_CACHE.move_to_end(key)
+        return cached.copy()
+
+    try:
+        with Image.open(effective) as raw:
+            photo = raw.convert("RGB")
+        photo = ImageOps.fit(photo, (w, h), method=Image.Resampling.LANCZOS)
+        if blur > 0:
+            photo = photo.filter(ImageFilter.GaussianBlur(radius=blur))
+
+        canvas = photo.convert("RGBA")
+
+        if dark_alpha > 0:
+            scrim = Image.new("RGBA", (w, h), (8, 12, 24, max(0, min(255, int(dark_alpha)))))
+            canvas.alpha_composite(scrim)
+
+        if accent_key is not None and accent_alpha > 0:
+            tint = Image.new(
+                "RGBA",
+                (w, h),
+                (accent_key[0], accent_key[1], accent_key[2], max(0, min(255, int(accent_alpha)))),
+            )
+            canvas.alpha_composite(tint)
+
+        if vignette:
+            yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+            xn = xx / max(1.0, w - 1.0) - 0.5
+            yn = yy / max(1.0, h - 1.0) - 0.5
+            dist = np.sqrt((xn * 1.15) ** 2 + (yn * 1.15) ** 2)
+            vig = np.clip(1.0 - np.maximum(0.0, dist - 0.25) * 0.45, 0.72, 1.0)[..., None]
+            arr = np.asarray(canvas.convert("RGB"), dtype=np.float32)
+            arr = np.clip(arr * vig, 0, 255).astype(np.uint8)
+            canvas = Image.fromarray(arr, mode="RGB").convert("RGBA")
+
+        _BG_CACHE[key] = canvas
+        while len(_BG_CACHE) > _CACHE_MAX:
+            _BG_CACHE.popitem(last=False)
+        return canvas.copy()
+    except Exception:
+        return None

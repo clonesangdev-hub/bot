@@ -1,0 +1,50 @@
+{
+  "647719623320781871": {
+    "married_at": 1785497255.6115413,
+    "date_str": "2000/11/0021",
+    "cert_no": "4606-7207-2488-5747",
+    "witness": "Nguyễn Huy",
+    "partner": "8017479339039759761",
+    "partner_name": "Nguyễn Huy"
+  },
+  "8017479339039759761": {
+    "married_at": 1785497255.6115413,
+    "date_str": "2000/11/0021",
+    "cert_no": "4606-7207-2488-5747",
+    "witness": "Nguyễn Huy",
+    "partner": "647719623320781871",
+    "partner_name": "Pham Taii"
+  },
+  "4646698579614404014": {
+    "married_at": 1785498019.2406409,
+    "date_str": "31/07/2026",
+    "cert_no": "1933-5597-6524-1600",
+    "witness": "Ng Ngoc Trann",
+    "partner": "3839061088989397909",
+    "partner_name": "Ng Ngoc Trann"
+  },
+  "3839061088989397909": {
+    "married_at": 1785498019.2406409,
+    "date_str": "31/07/2026",
+    "cert_no": "1933-5597-6524-1600",
+    "witness": "Ng Ngoc Trann",
+    "partner": "4646698579614404014",
+    "partner_name": "Trần Quốc Phong"
+  },
+  "7648320385504182262": {
+    "married_at": 1785501087.5636456,
+    "date_str": "31/07/2026",
+    "cert_no": "7598-7988-3616-6714",
+    "witness": "Nguyễn Quang Đạt",
+    "partner": "8527805665716641674",
+    "partner_name": "Nguyễn Quang Đạt"
+  },
+  "8527805665716641674": {
+    "married_at": 1785501087.5636456,
+    "date_str": "31/07/2026",
+    "cert_no": "7598-7988-3616-6714",
+    "witness": "Nguyễn Quang Đạt",
+    "partner": "7648320385504182262",
+    "partner_name": "Nguyễn Hà"
+  }
+}

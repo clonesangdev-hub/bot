@@ -1,0 +1,72 @@
+{
+  "links": {
+    "690204159263789998": {
+      "web_id": 1,
+      "web_name": "Sang dev (admin)",
+      "linked_at": "11:44:18 19/12/2026"
+    },
+    "7916479985898455014": {
+      "web_id": 740,
+      "web_name": "sangdevshoppro",
+      "linked_at": "14:17:48 19/12/2026"
+    },
+    "4697483190808297226": {
+      "web_id": 799,
+      "web_name": "Trịnh Tuấn Thanh",
+      "linked_at": "14:48:39 19/12/2026"
+    },
+    "2771894131958685517": {
+      "web_id": 531,
+      "web_name": "Trivy.dev",
+      "linked_at": "17:51:09 19/12/2026"
+    },
+    "7922104405453525962": {
+      "web_id": 367,
+      "web_name": "Test Shop",
+      "linked_at": "17:51:29 19/12/2026"
+    }
+  },
+  "zalo_checkins": {
+    "690204159263789998": {
+      "last_date": "2026-12-21",
+      "total_days": 2,
+      "total_earned": 2000,
+      "last_web_id": 1
+    },
+    "7916479985898455014": {
+      "last_date": "2026-12-19",
+      "total_days": 1,
+      "total_earned": 1000,
+      "last_web_id": 740
+    },
+    "4697483190808297226": {
+      "last_date": "2026-12-19",
+      "total_days": 1,
+      "total_earned": 1000,
+      "last_web_id": 799
+    }
+  },
+  "web_checkins": {
+    "1": {
+      "last_date": "2026-12-21",
+      "streak": 1,
+      "total_days": 2,
+      "total_earned": 2000,
+      "last_zalo_uid": "690204159263789998"
+    },
+    "740": {
+      "last_date": "2026-12-19",
+      "streak": 1,
+      "total_days": 1,
+      "total_earned": 1000,
+      "last_zalo_uid": "7916479985898455014"
+    },
+    "799": {
+      "last_date": "2026-12-19",
+      "streak": 1,
+      "total_days": 1,
+      "total_earned": 1000,
+      "last_zalo_uid": "4697483190808297226"
+    }
+  }
+}

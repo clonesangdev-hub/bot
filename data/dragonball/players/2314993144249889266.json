@@ -1,0 +1,27 @@
+{
+  "uid": "2314993144249889266",
+  "name": "alex",
+  "race": "saiyan",
+  "level": 3,
+  "exp": 120,
+  "ki": 100,
+  "ki_max": 100,
+  "zenkai_bonus": 5,
+  "active_form": null,
+  "last_train": 1784996955,
+  "created_at": 1784557326,
+  "masters": [],
+  "skills_learned": [],
+  "skill_levels": {},
+  "arena_floor": 3,
+  "inventory": {},
+  "zeni": 0,
+  "boss_cooldowns": {},
+  "bosses_defeated": [],
+  "equipped": {
+    "clothes": null,
+    "head": null
+  },
+  "heroes": {},
+  "team": []
+}

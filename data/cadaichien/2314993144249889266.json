@@ -1,0 +1,31 @@
+{
+  "active": {
+    "fish_id": "long_vuong_ngu",
+    "kg": 86.2,
+    "id": "aurqz",
+    "level": 1,
+    "exp": 0,
+    "hp": 289,
+    "wins": 0,
+    "losses": 0,
+    "inventory": {},
+    "mutation": null,
+    "lastFeed": 0
+  },
+  "storage": [
+    {
+      "fish_id": "ca_dien_quang",
+      "kg": 7.6,
+      "id": "mgv0z",
+      "level": 1,
+      "exp": 0,
+      "hp": 121,
+      "wins": 0,
+      "losses": 0,
+      "inventory": {},
+      "mutation": null,
+      "lastFeed": 0
+    }
+  ],
+  "food": {}
+}

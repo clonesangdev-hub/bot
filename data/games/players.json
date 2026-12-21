@@ -1,0 +1,32 @@
+{
+    "2713142961526453109": {
+        "name": "乂 Bạch Mm 乂 卍 Off - Limited",
+        "balance": 100000,
+        "games": 0,
+        "total_win": 0,
+        "total_lose": 0,
+        "reg_time": "2026-08-29 22:01:50",
+        "last_daily": "",
+        "banned": false
+    },
+    "2314993144249889266": {
+        "name": "Ng Dang Khoa",
+        "balance": 0,
+        "games": 5,
+        "total_win": 0,
+        "total_lose": 229625,
+        "reg_time": "2026-09-08 12:30:46",
+        "last_daily": "2026-09-08",
+        "banned": false
+    },
+    "618313248612272943": {
+        "name": "Nguyen Hieu",
+        "balance": 100000,
+        "games": 0,
+        "total_win": 0,
+        "total_lose": 0,
+        "reg_time": "2026-09-28 23:51:23",
+        "last_daily": "",
+        "banned": false
+    }
+}

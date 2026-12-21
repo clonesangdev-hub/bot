@@ -1,0 +1,138 @@
+{
+  "647719623320781871": {
+    "linh_thach": 3999997120,
+    "last_checkin": "2026-08-25",
+    "spin_date": "2026-08-25",
+    "spins_used": {
+      "hero": 0,
+      "pet": 0,
+      "item": 0
+    },
+    "inventory": {
+      "hero": [
+        {
+          "id": "H03",
+          "copies": 2
+        },
+        {
+          "id": "H04",
+          "copies": 8
+        },
+        {
+          "id": "H05",
+          "copies": 6
+        },
+        {
+          "id": "H02",
+          "copies": 5
+        }
+      ],
+      "pet": [],
+      "item": []
+    },
+    "equipped": {
+      "hero": 0,
+      "pet": null,
+      "item": null
+    },
+    "wins": 0,
+    "losses": 0,
+    "tower_floor": 2,
+    "vip_tier": 0
+  },
+  "429008299950850086": {
+    "linh_thach": 900,
+    "last_checkin": "2026-08-25",
+    "spin_date": "2026-08-25",
+    "spins_used": {
+      "hero": 0,
+      "pet": 0,
+      "item": 0
+    },
+    "inventory": {
+      "hero": [
+        {
+          "id": "H05",
+          "copies": 1
+        }
+      ],
+      "pet": [],
+      "item": []
+    },
+    "equipped": {
+      "hero": null,
+      "pet": null,
+      "item": null
+    },
+    "wins": 0,
+    "losses": 0,
+    "tower_floor": 0,
+    "vip_tier": 0
+  },
+  "2314993144249889266": {
+    "linh_thach": 500,
+    "last_checkin": "",
+    "spin_date": "2026-08-25",
+    "spins_used": {
+      "hero": 5,
+      "pet": 0,
+      "item": 0
+    },
+    "inventory": {
+      "hero": [
+        {
+          "id": "H04",
+          "copies": 1
+        },
+        {
+          "id": "H02",
+          "copies": 2
+        },
+        {
+          "id": "H01",
+          "copies": 2
+        }
+      ],
+      "pet": [],
+      "item": []
+    },
+    "equipped": {
+      "hero": null,
+      "pet": null,
+      "item": null
+    },
+    "wins": 0,
+    "losses": 0,
+    "tower_floor": 0,
+    "vip_tier": 0
+  },
+  "9071476863810971702": {
+    "linh_thach": 500,
+    "last_checkin": "",
+    "spin_date": "2026-09-02",
+    "spins_used": {
+      "hero": 1,
+      "pet": 0,
+      "item": 0
+    },
+    "inventory": {
+      "hero": [
+        {
+          "id": "H04",
+          "copies": 1
+        }
+      ],
+      "pet": [],
+      "item": []
+    },
+    "equipped": {
+      "hero": null,
+      "pet": null,
+      "item": null
+    },
+    "wins": 0,
+    "losses": 0,
+    "tower_floor": 0,
+    "vip_tier": 0
+  }
+}

@@ -1,0 +1,7 @@
+{
+    "delay_ms": 2000,
+    "font_size": 30,
+    "color_mode": "random",
+    "tagall": false,
+    "forward_mode": false
+}

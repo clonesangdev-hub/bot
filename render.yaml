@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: zbot-ws
+    runtime: python
+    plan: free
+    region: singapore
+    autoDeploy: true
+    healthCheckPath: /health
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: python -u main.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: LOW_MEM_MODE
+        value: "1"
+      - key: MINIMAL_REQUESTS
+        value: "1"
+      - key: CMD_AUTO_REACT
+        value: "0"
+      - key: QR_ON_DEMAND
+        value: "1"
+      - key: QR_MAX_ATTEMPTS
+        value: "2"
+      - key: KEEPALIVE_ENABLED
+        value: "1"
+      - key: KEEPALIVE_INTERVAL
+        value: "780"
+      - key: WS_STORE_MAX_ITEMS
+        value: "200"
+      - key: WS_STORE_MAX_TEXT
+        value: "240"
+      - key: WS_STORE_FLUSH_SEC
+        value: "3"
+      - key: QR_CONSOLE_ASCII
+        value: "1"
+      - key: TZ
+        value: Asia/Ho_Chi_Minh

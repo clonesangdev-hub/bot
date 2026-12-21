@@ -1,0 +1,62 @@
+{
+  "uid": "647719623320781871",
+  "name": "Đấu La_1871",
+  "level": 3,
+  "exp": 339,
+  "hp": 275,
+  "hp_max": 275,
+  "mp": 230,
+  "mp_max": 230,
+  "sta": 85,
+  "sta_max": 100,
+  "sta_ts": 1787205545.5155184,
+  "gold": 1600,
+  "kht": 0,
+  "innate": 8,
+  "wuhun": {
+    "id": "ak",
+    "name": "Ám Kim Ma Nha",
+    "type": "Thú Võ Hồn",
+    "q": "A",
+    "atk": 18,
+    "df": 9,
+    "hp": 110,
+    "spd": 16
+  },
+  "wuhun2": null,
+  "twin": false,
+  "rings": [],
+  "pending": [],
+  "bones": {
+    "dau": null,
+    "than": null,
+    "tay_t": null,
+    "tay_p": null,
+    "chan_t": null,
+    "chan_p": null
+  },
+  "inv": {},
+  "skills": [],
+  "atk": 27,
+  "df": 15,
+  "spd": 16,
+  "gid": null,
+  "daily": {
+    "s": "2026-08-19",
+    "st": 1
+  },
+  "qp": {
+    "d": "2026-08-20",
+    "train": 1
+  },
+  "tday": "2026-08-20",
+  "tcnt": 1,
+  "lt": 1787205545.5240343,
+  "lh": 0,
+  "lb": 0,
+  "lp": 0,
+  "pw": 0,
+  "pl": 0,
+  "bdmg": 0,
+  "created": 1786770754.7994046
+}

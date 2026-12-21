@@ -1,0 +1,72 @@
+{
+  "active": {
+    "fish_id": "long_vuong_ngu",
+    "kg": 74.1,
+    "id": "62ikr",
+    "level": 100,
+    "exp": 0,
+    "hp": 6398,
+    "wins": 1,
+    "losses": 1,
+    "inventory": {},
+    "mutation": "vay-bac",
+    "lastFeed": 1785335648944
+  },
+  "storage": [
+    {
+      "fish_id": "san_ho_vuc_nho",
+      "kg": 0.3,
+      "id": "iqje9",
+      "level": 1,
+      "exp": 0,
+      "hp": 80,
+      "wins": 0,
+      "losses": 0,
+      "inventory": {},
+      "mutation": null,
+      "lastFeed": 0
+    },
+    {
+      "fish_id": "ca_than_long_tu",
+      "kg": 25.0,
+      "id": "zga0r",
+      "level": 1,
+      "exp": 0,
+      "hp": 168,
+      "wins": 1,
+      "losses": 0,
+      "inventory": {},
+      "mutation": null,
+      "lastFeed": 0
+    },
+    {
+      "fish_id": "ca_vuc_xam",
+      "kg": 4.5,
+      "id": "b4yep",
+      "level": 1,
+      "exp": 6,
+      "hp": 98,
+      "wins": 0,
+      "losses": 4,
+      "inventory": {
+        "cam-ca": 1
+      },
+      "mutation": null,
+      "lastFeed": 1785259033496
+    },
+    {
+      "fish_id": "ca_ma_vuc",
+      "kg": 19.6,
+      "id": "6zgzf",
+      "level": 11,
+      "exp": 700,
+      "hp": 529,
+      "wins": 0,
+      "losses": 0,
+      "inventory": {},
+      "mutation": null,
+      "lastFeed": 1785292091463
+    }
+  ],
+  "food": {}
+}

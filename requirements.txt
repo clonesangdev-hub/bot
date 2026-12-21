@@ -1,0 +1,33 @@
+# zBot - Requirements (Render Free-Tier Ready / Unified WebSocket)
+# HTTP & WebSocket Networking
+aiohttp
+aiofiles
+requests
+requests-oauthlib
+httpx
+urllib3
+websocket-client
+# HTML Parsing
+beautifulsoup4
+# Image & Media Processing
+Pillow
+numpy
+filetype
+imageio-ffmpeg
+# QR Code
+qrcode[pil]
+# Cryptography
+pycryptodome
+# Utilities
+attrs
+emoji
+munch
+python-dotenv
+psutil
+pygments
+yt-dlp
+# Voice / TTS / STT
+edge-tts
+gTTS
+pydub
+SpeechRecognition

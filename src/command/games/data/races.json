@@ -1,0 +1,179 @@
+{
+  "saiyan": {
+    "id": "saiyan",
+    "name": "Saiyan",
+    "description": "Chung toc chien binh hieu chien, suc manh tang vot sau moi tran can tu (Zenkai), so huu chuoi bien hinh Super Saiyan huyen thoai.",
+    "primary_color": "#FFAA00",
+    "background": "assets/background/saiyan.png",
+    "default_image": "assets/race/saiyan.png",
+    "stat_bonus": {"atk_mult": 1.15, "def_mult": 1.00, "spd_mult": 1.05, "hp_mult": 1.10, "ki_mult": 1.00},
+    "forms": ["base_saiyan", "great_ape", "golden_great_ape", "ssj", "ssj_grade2", "ssj_grade3",
+              "mastered_ssj", "ssj2", "ssj3", "ssj4", "full_power_ssj4", "ssj_god", "ssj_blue",
+              "perfected_ssj_blue", "ssj_blue_kaioken", "ui_sign", "mastered_ui", "true_ui",
+              "ultra_ego", "beast", "ssj_rage"]
+  },
+  "half_saiyan": {
+    "id": "half_saiyan",
+    "name": "Half Saiyan",
+    "description": "Lai giua Saiyan va chung toc khac (thuong la nguoi Trai Dat), thua huong day du chuoi bien hinh Saiyan nhung tiem nang tang truong tu nhien cao hon.",
+    "primary_color": "#FFC94D",
+    "background": "assets/background/half_saiyan.png",
+    "default_image": "assets/race/half_saiyan.png",
+    "stat_bonus": {"atk_mult": 1.10, "def_mult": 1.00, "spd_mult": 1.10, "hp_mult": 1.05, "ki_mult": 1.10},
+    "forms": ["base_saiyan", "great_ape", "golden_great_ape", "ssj", "ssj_grade2", "ssj_grade3",
+              "mastered_ssj", "ssj2", "ssj3", "ssj4", "full_power_ssj4", "ssj_god", "ssj_blue",
+              "perfected_ssj_blue", "ssj_blue_kaioken", "ui_sign", "mastered_ui", "true_ui",
+              "ultra_ego", "beast", "ssj_rage"]
+  },
+  "namekian": {
+    "id": "namekian",
+    "name": "Namekian",
+    "description": "Chung toc tu si hoa binh, kha nang hoi phuc va tai sinh chi the vuot troi, mot so ca the co the hoa khong lo.",
+    "primary_color": "#2ECC71",
+    "background": "assets/background/namekian.png",
+    "default_image": "assets/race/namekian.png",
+    "stat_bonus": {"atk_mult": 0.95, "def_mult": 1.20, "spd_mult": 0.95, "hp_mult": 1.20, "ki_mult": 1.05},
+    "forms": ["base_namekian", "giant_namekian", "orange_piccolo", "giant_orange_piccolo"]
+  },
+  "frieza_race": {
+    "id": "frieza_race",
+    "name": "Frieza Race",
+    "description": "Chung toc an giau suc manh that su duoi nhieu lop hinh dang, cang bien hinh sau cang manh, nguoc voi Saiyan.",
+    "primary_color": "#B266FF",
+    "background": "assets/background/frieza_race.png",
+    "default_image": "assets/race/frieza_race.png",
+    "stat_bonus": {"atk_mult": 1.10, "def_mult": 1.05, "spd_mult": 1.10, "hp_mult": 0.95, "ki_mult": 1.10},
+    "forms": ["first_form", "second_form", "third_form", "final_form", "full_power_100",
+              "golden_frieza", "true_golden_frieza", "black_frieza"]
+  },
+  "majin": {
+    "id": "majin",
+    "name": "Majin",
+    "description": "Sinh the ma phap co tai tai tao co the gan nhu bat tu, co the hap thu doi thu de bien doi hinh dang va suc manh.",
+    "primary_color": "#FF69B4",
+    "background": "assets/background/majin.png",
+    "default_image": "assets/race/majin.png",
+    "stat_bonus": {"atk_mult": 1.05, "def_mult": 1.10, "spd_mult": 0.95, "hp_mult": 1.25, "ki_mult": 0.95},
+    "forms": ["fat_buu", "evil_buu", "super_buu", "kid_buu"]
+  },
+  "android": {
+    "id": "android",
+    "name": "Android",
+    "description": "Chien binh co khi hoa, nguon nang luong nhan tao gan nhu vo han, khong phu thuoc vao Ki tu nhien.",
+    "primary_color": "#5DADE2",
+    "background": "assets/background/android.png",
+    "default_image": "assets/race/android.png",
+    "stat_bonus": {"atk_mult": 1.05, "def_mult": 1.10, "spd_mult": 1.05, "hp_mult": 1.05, "ki_mult": 1.30},
+    "forms": ["base_android", "super_android"]
+  },
+  "bio_android": {
+    "id": "bio_android",
+    "name": "Bio Android",
+    "description": "Sinh the nhan tao duoc lai ghep gen cua nhieu chien binh uu tu, tien hoa qua tung giai doan hap thu.",
+    "primary_color": "#27AE60",
+    "background": "assets/background/bio_android.png",
+    "default_image": "assets/race/bio_android.png",
+    "stat_bonus": {"atk_mult": 1.15, "def_mult": 1.05, "spd_mult": 1.00, "hp_mult": 1.15, "ki_mult": 1.05},
+    "forms": ["imperfect_cell", "semi_perfect_cell", "perfect_cell", "super_perfect_cell", "cell_max"]
+  },
+  "kaioshin": {
+    "id": "kaioshin",
+    "name": "Kaioshin",
+    "description": "Huyet mach than thanh cai quan su song con cua vu tru, suc manh tiem an cuc lon nhung it khi bien hinh.",
+    "primary_color": "#F1C40F",
+    "background": "assets/background/kaioshin.png",
+    "default_image": "assets/race/kaioshin.png",
+    "stat_bonus": {"atk_mult": 1.10, "def_mult": 1.10, "spd_mult": 1.05, "hp_mult": 1.10, "ki_mult": 1.20},
+    "forms": ["base_kaioshin"]
+  },
+  "angel": {
+    "id": "angel",
+    "name": "Angel",
+    "description": "Tuy tung cua Than Huy Diet, suc manh vuot xa khai niem pham tran, tuan thu nghiem ngat luat khong can thiep.",
+    "primary_color": "#EAF2F8",
+    "background": "assets/background/angel.png",
+    "default_image": "assets/race/angel.png",
+    "stat_bonus": {"atk_mult": 1.30, "def_mult": 1.30, "spd_mult": 1.30, "hp_mult": 1.20, "ki_mult": 1.50},
+    "forms": ["base_angel"]
+  },
+  "god_of_destruction": {
+    "id": "god_of_destruction",
+    "name": "God Of Destruction",
+    "description": "Vi than cai quan su can bang vu tru thong qua huy diet, suc manh tan pha o cap do hanh tinh.",
+    "primary_color": "#8E44AD",
+    "background": "assets/background/god_of_destruction.png",
+    "default_image": "assets/race/god_of_destruction.png",
+    "stat_bonus": {"atk_mult": 1.35, "def_mult": 1.25, "spd_mult": 1.20, "hp_mult": 1.25, "ki_mult": 1.30},
+    "forms": ["base_god_of_destruction", "destroyer_power"]
+  },
+  "cerealian": {
+    "id": "cerealian",
+    "name": "Cerealian",
+    "description": "Chung toc hoa binh tu Vu Tru 6, an giau tiem nang chien dau khong ngo toi duoi ve ngoai hien lanh.",
+    "primary_color": "#F5B041",
+    "background": "assets/background/cerealian.png",
+    "default_image": "assets/race/cerealian.png",
+    "stat_bonus": {"atk_mult": 0.95, "def_mult": 1.00, "spd_mult": 1.00, "hp_mult": 1.00, "ki_mult": 1.00},
+    "forms": ["base_cerealian", "true_power"]
+  },
+  "heeter": {
+    "id": "heeter",
+    "name": "Heeter",
+    "description": "Gia toc thuong gia vu tru, thu thap va hap thu suc manh tu cac chien binh khac de tien hoa co the.",
+    "primary_color": "#C0392B",
+    "background": "assets/background/heeter.png",
+    "default_image": "assets/race/heeter.png",
+    "stat_bonus": {"atk_mult": 1.10, "def_mult": 1.00, "spd_mult": 1.05, "hp_mult": 1.05, "ki_mult": 1.00},
+    "forms": ["base_heeter", "awakened_gas", "final_gas"]
+  },
+  "pride_trooper": {
+    "id": "pride_trooper",
+    "name": "Pride Trooper",
+    "description": "Chien binh chinh nghia cua Vu Tru 11, ren luyen khong ngung de bao ve vu tru khoi bat cong.",
+    "primary_color": "#3498DB",
+    "background": "assets/background/pride_trooper.png",
+    "default_image": "assets/race/pride_trooper.png",
+    "stat_bonus": {"atk_mult": 1.20, "def_mult": 1.10, "spd_mult": 1.15, "hp_mult": 1.10, "ki_mult": 1.10},
+    "forms": ["base_pride_trooper", "full_power_jiren", "god_of_destruction_toppo"]
+  },
+  "machine_mutant": {
+    "id": "machine_mutant",
+    "name": "Machine Mutant",
+    "description": "Sinh the co khi tu bien doi, co the hap thu kim loai va nang luong de tai cau truc than the.",
+    "primary_color": "#7F8C8D",
+    "background": "assets/background/machine_mutant.png",
+    "default_image": "assets/race/machine_mutant.png",
+    "stat_bonus": {"atk_mult": 1.10, "def_mult": 1.20, "spd_mult": 0.95, "hp_mult": 1.15, "ki_mult": 1.10},
+    "forms": ["super_17"]
+  },
+  "tuffle": {
+    "id": "tuffle",
+    "name": "Tuffle",
+    "description": "Hau due nen van minh co tung bi Saiyan huy diet, mang moi thu voi Saiyan va kha nang ky sinh dieu khien co the khac.",
+    "primary_color": "#9B59B6",
+    "background": "assets/background/tuffle.png",
+    "default_image": "assets/race/tuffle.png",
+    "stat_bonus": {"atk_mult": 1.10, "def_mult": 1.00, "spd_mult": 1.00, "hp_mult": 1.05, "ki_mult": 1.15},
+    "forms": ["baby", "super_baby", "super_baby2", "golden_great_ape_baby"]
+  },
+  "shadow_dragon": {
+    "id": "shadow_dragon",
+    "name": "Shadow Dragon",
+    "description": "Sinh ra tu nang luong uoc nguyen tha hoa tich tu qua nhieu lan trieu hoi Ngoc Rong, mang suc manh hac long thuan khiet.",
+    "primary_color": "#1B2631",
+    "background": "assets/background/shadow_dragon.png",
+    "default_image": "assets/race/shadow_dragon.png",
+    "stat_bonus": {"atk_mult": 1.25, "def_mult": 1.15, "spd_mult": 1.00, "hp_mult": 1.30, "ki_mult": 1.05},
+    "forms": ["syn_shenron", "omega_shenron", "full_power_omega_shenron"]
+  },
+  "demon_realm": {
+    "id": "demon_realm",
+    "name": "Demon Realm",
+    "description": "Cu dan Ma Gioi, huyet mach hac am bam sinh, con mat thu ba an giau suc manh thuc tinh khi gian du.",
+    "primary_color": "#922B21",
+    "background": "assets/background/demon_realm.png",
+    "default_image": "assets/race/demon_realm.png",
+    "stat_bonus": {"atk_mult": 1.15, "def_mult": 1.05, "spd_mult": 1.05, "hp_mult": 1.05, "ki_mult": 1.00},
+    "forms": ["base_demon_realm", "demon_power_release", "third_eye_power"]
+  }
+}

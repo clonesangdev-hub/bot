@@ -1,0 +1,17 @@
+{
+  "active": {
+    "fish_id": "hai_cau_ca",
+    "kg": 18.3,
+    "id": "r2jww",
+    "level": 1,
+    "exp": 0,
+    "hp": 130,
+    "wins": 0,
+    "losses": 4,
+    "inventory": {},
+    "mutation": null,
+    "lastFeed": 0
+  },
+  "storage": [],
+  "food": {}
+}

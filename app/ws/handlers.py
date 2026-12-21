@@ -1,0 +1,1378 @@
+import base64
+import io
+import json
+import os
+import re
+import threading
+import time
+import unicodedata
+from typing import Any, Dict, List, Optional, Tuple
+
+import requests
+from PIL import Image
+
+from src.services.utils.jsonio import load_json, read_settings, save_json, update_settings
+from src.services.pillow.globalBg import GLOBAL_BG_PATH, clear_global_bg_cache, get_global_bg_path
+from src.services.data import chatCounter
+
+EVENT_KEYS = (
+    "welcomeOn", "leaveOn", "kickOn", "blockOn",
+    "adminOn", "settingOn", "updateOn", "newLinkOn",
+)
+
+ANTI_LIST_KEYS = (
+    "antiUrl", "antiSpam", "antiBot", "antiCard", "antiQR",
+    "antiForward", "antiTag", "antiPhoto", "antiVoice",
+    "antiFile", "antiNude", "antiSetup",
+)
+
+_MAX_BG_BYTES = 5 * 1024 * 1024
+_MAX_BG_DIM = 1920
+_ADV_LOCK = threading.Lock()
+_DEFAULT_ADV_STATUS = {"on": False, "text_enabled": True, "interval_min": 60, "last_adv_time": 0}
+_DEFAULT_ADV_CARD = {"enabled": False, "user_id": "", "phone": "", "message": ""}
+
+
+def _data_dir() -> str:
+    return os.environ.get("DATA_DIR", "data/config")
+
+
+def _adv_paths() -> Tuple[str, str, str, str]:
+    base = _data_dir()
+    return (
+        os.path.join(base, "adv_config.json"),
+        os.path.join(base, "adv_status.json"),
+        os.path.join(base, "adv_disable.json"),
+        os.path.join(base, "adv_card.json"),
+    )
+
+
+def _adv_allow_path() -> str:
+    return os.path.join(_data_dir(), "adv_allow.json")
+
+
+def _groups_cache_path(uid: str) -> str:
+    return os.path.join(_data_dir(), f"groups_cache_{uid}.json")
+
+
+def _members_cache_path(uid: str) -> str:
+    return os.path.join(_data_dir(), f"members_cache_{uid}.json")
+
+
+def _list_contains(arr: Any, val: str) -> bool:
+    return isinstance(arr, list) and any(str(x) == str(val) for x in arr)
+
+
+def _set_list_item(arr: Any, val: str, enabled: bool) -> List[str]:
+    s = str(val)
+    out = [str(x) for x in arr if str(x) != s] if isinstance(arr, list) else []
+    if enabled:
+        out.append(s)
+    return out
+
+
+def _strip_vn_accents(text: str) -> str:
+    s = str(text or "").lower().replace("đ", "d")
+    s = unicodedata.normalize("NFKD", s)
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
+def _parse_uid_list(raw: Any, max_items: int = 50) -> List[str]:
+    if isinstance(raw, list):
+        tokens = [str(x).strip() for x in raw]
+    elif isinstance(raw, str):
+        tokens = [t.strip() for t in re.split(r"[\r\n,;\s]+", raw)]
+    else:
+        return []
+    seen = set()
+    out: List[str] = []
+    for t in tokens:
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+            if len(out) >= max_items:
+                break
+    return out
+
+
+def _parse_badwords(raw: Any, max_items: int = 100) -> List[str]:
+    if isinstance(raw, list):
+        tokens = [str(x).strip() for x in raw]
+    elif isinstance(raw, str):
+        tokens = [t.strip() for t in re.split(r"[\r\n,]+", raw)]
+    else:
+        return []
+    seen = set()
+    out: List[str] = []
+    for t in tokens:
+        low = t.lower()
+        if t and low not in seen:
+            seen.add(low)
+            out.append(t)
+            if len(out) >= max_items:
+                break
+    return out
+
+
+def _build_global_settings_dict(settings: dict) -> Dict[str, Any]:
+    _min_req = bool(
+        os.environ.get("RENDER")
+        or os.environ.get("LOW_MEM_MODE") == "1"
+        or os.environ.get("MINIMAL_REQUESTS") == "1"
+    )
+    default_react = os.environ.get("CMD_AUTO_REACT", "0" if _min_req else "1") == "1"
+    return {
+        "privateChatOff": bool(settings.get("privateChatOff", False)),
+        "ghostStatus": bool(settings.get("ghostStatus", False)),
+        "undoMode": bool(settings.get("undoMode", False)),
+        "autoAcceptFriend": bool(settings.get("autoAcceptFriend", False)),
+        "cmdAutoReact": settings["cmdAutoReact"] if isinstance(settings.get("cmdAutoReact"), bool) else default_react,
+        "cmdReactIcon": str(settings.get("cmdReactIcon") or "/-thanks"),
+        "adminBot": sorted({str(x) for x in settings.get("adminBot", []) if x}),
+        "highAdmin": sorted({str(x) for x in settings.get("highAdmin", []) if x}),
+        "developerAdmin": sorted({str(x) for x in settings.get("developerAdmin", []) if x}),
+        "botBlocked": sorted({str(x) for x in settings.get("botBlocked", []) if x}),
+        "dontCare": sorted({str(x) for x in settings.get("dontCare", []) if x}),
+    }
+
+
+def _extract_group_anti_events(settings: dict, gid: str) -> Tuple[bool, Dict[str, bool], Dict[str, Any]]:
+    bot_on_map = settings.get("botOn") if isinstance(settings.get("botOn"), dict) else {}
+    event_cfg = settings.get("eventConfig") if isinstance(settings.get("eventConfig"), dict) else {}
+    test_mode_map = settings.get("testMode") if isinstance(settings.get("testMode"), dict) else {}
+    bw_map = settings.get("antiBadWord") if isinstance(settings.get("antiBadWord"), dict) else {}
+    ec = event_cfg.get(gid) if isinstance(event_cfg.get(gid), dict) else {}
+    events = {ek: bool(ec.get(ek, False)) for ek in EVENT_KEYS}
+    anti: Dict[str, Any] = {ak: _list_contains(settings.get(ak), gid) for ak in ANTI_LIST_KEYS}
+    bw = bw_map.get(gid) if isinstance(bw_map.get(gid), dict) else {}
+    anti["antiBadWord"] = bool(bw.get("enabled", False))
+    anti["badWords"] = [str(w) for w in bw.get("words", []) if w]
+    anti["testMode"] = bool(test_mode_map.get(gid, False))
+    return bool(bot_on_map.get(gid, False)), events, anti
+
+
+def _build_group_members_list(
+    gid: str,
+    meta: dict,
+    members_map: dict,
+    gp_chat: dict,
+    admin_set: set,
+    high_set: set,
+    dev_set: set,
+    block_set: set,
+    dontcare_set: set,
+) -> Tuple[List[Dict[str, Any]], int]:
+    deputy_set = set(meta.get("adminIds") or [])
+    creator_id = str(meta.get("creatorId") or "")
+    box_uids = set(str(x) for x in (meta.get("memberUids") or []) if x)
+    if creator_id:
+        box_uids.add(creator_id)
+    box_uids.update(str(x) for x in deputy_set if x)
+    box_uids.update(str(u) for u in gp_chat.keys() if u)
+
+    members: List[Dict[str, Any]] = []
+    resolved_count = 0
+    for muid in box_uids:
+        prof = members_map.get(muid, {})
+        group_role = "owner" if (creator_id and muid == creator_id) else (
+            "deputy" if muid in deputy_set else "member"
+        )
+        role_label = "Trưởng nhóm" if group_role == "owner" else ("Phó nhóm" if group_role == "deputy" else "Thành viên")
+        is_admin = muid in admin_set
+        is_high = muid in high_set
+        is_dev = muid in dev_set
+        is_blocked = muid in block_set
+        is_dc = muid in dontcare_set
+        if is_dev:
+            bot_role_label = "Developer"
+        elif is_high:
+            bot_role_label = "High Admin"
+        elif is_admin:
+            bot_role_label = "Admin Bot"
+        elif is_blocked:
+            bot_role_label = "Bị chặn"
+        else:
+            bot_role_label = "Bình thường"
+        raw_name = str(prof.get("name") or "").strip()
+        if raw_name:
+            resolved_count += 1
+        mc = gp_chat.get(muid)
+        members.append({
+            "uid": muid,
+            "name": raw_name or f"User {muid[-6:]}",
+            "avatar": str(prof.get("avatar") or ""),
+            "groupRole": group_role,
+            "roleLabel": role_label,
+            "botRoleLabel": bot_role_label,
+            "msgCount": int(mc.get("count", 0)) if isinstance(mc, dict) else 0,
+            "isAdmin": is_admin,
+            "isHighAdmin": is_high,
+            "isDev": is_dev,
+            "isBlocked": is_blocked,
+            "isDontCare": is_dc,
+        })
+    members.sort(key=lambda m: (
+        -(30 if m["groupRole"] == "owner" else (20 if m["groupRole"] == "deputy" else 0))
+        - (5 if m["isHighAdmin"] else 0)
+        - (3 if m["isAdmin"] else 0),
+        -m["msgCount"],
+        m["name"].lower(),
+    ))
+    return members, resolved_count
+
+
+def _resolve_bot_entry_and_uid(hub, d: dict) -> Tuple[Optional[dict], str]:
+    """Resolve target bot entry from login.json and its UID (never override explicit req_id)."""
+    req_id = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
+    cfg = hub._load_login()
+    items = [b for b in cfg.get("data", []) if isinstance(b, dict)]
+
+    entry = None
+    if req_id:
+        entry = next(
+            (b for b in items if str(b.get("author_id") or "") == req_id or str(b.get("imei") or "") == req_id),
+            None,
+        )
+        return entry, (str(entry["author_id"]) if (entry and entry.get("author_id")) else req_id)
+
+    entry = next((b for b in items if b.get("is_main_bot")), None) or (items[0] if items else None)
+    uid = str(entry["author_id"]) if (entry and entry.get("author_id")) else ""
+    if not uid:
+        client = hub._resolve_client(None)
+        if client is not None and getattr(client, "uid", None):
+            uid = str(client.uid)
+    return entry, uid
+
+
+def _resolve_client_for_uid(hub, uid: str):
+    if uid:
+        c = hub._resolve_client(uid)
+        if c is not None:
+            return c
+    return hub._resolve_client(None)
+
+
+def _read_adv_data() -> Dict[str, Any]:
+    cfg_p, st_p, dis_p, card_p = _adv_paths()
+    allow_p = _adv_allow_path()
+    with _ADV_LOCK:
+        cfg = load_json(cfg_p, {})
+        st = load_json(st_p, dict(_DEFAULT_ADV_STATUS))
+        dis = load_json(dis_p, [])
+        card = load_json(card_p, dict(_DEFAULT_ADV_CARD))
+        allow_cfg = load_json(allow_p, {})
+    if not isinstance(cfg, dict):
+        cfg = {}
+    if not isinstance(st, dict):
+        st = dict(_DEFAULT_ADV_STATUS)
+    if not isinstance(dis, list):
+        dis = []
+    if not isinstance(card, dict):
+        card = dict(_DEFAULT_ADV_CARD)
+    if not isinstance(allow_cfg, dict):
+        allow_cfg = {}
+    mode = "allow" if allow_cfg.get("mode") == "allow" else "blacklist"
+    allow_groups = list(dict.fromkeys(str(x).strip() for x in (allow_cfg.get("groups") or []) if str(x).strip()))
+    return {
+        "on": bool(st.get("on", False)),
+        "text_enabled": bool(st.get("text_enabled", True)),
+        "interval_min": max(5, min(1440, int(st.get("interval_min", 60) or 60))),
+        "last_adv_time": int(st.get("last_adv_time", 0) or 0),
+        "content": str(cfg.get("content") or ""),
+        "mode": mode,
+        "allowGroups": allow_groups,
+        "disableGroups": [str(x) for x in dis if x],
+        "card": {
+            "enabled": bool(card.get("enabled", False)),
+            "user_id": str(card.get("user_id") or ""),
+            "phone": str(card.get("phone") or ""),
+            "message": str(card.get("message") or ""),
+        },
+    }
+
+
+def _bg_info(include_preview: bool = False) -> Dict[str, Any]:
+    bg_path = get_global_bg_path()
+    info: Dict[str, Any] = {
+        "has_custom_bg": bool(bg_path),
+        "bg_mode": "custom" if bg_path else "default",
+        "preview_url": "/bg/preview" if bg_path else "",
+        "width": 0,
+        "height": 0,
+        "bytes": 0,
+    }
+    if bg_path and os.path.isfile(bg_path):
+        try:
+            info["bytes"] = os.path.getsize(bg_path)
+            with Image.open(bg_path) as im:
+                info["width"], info["height"] = im.size
+            if include_preview and info["bytes"] <= _MAX_BG_BYTES:
+                with open(bg_path, "rb") as f:
+                    info["preview_b64"] = "data:image/jpeg;base64," + base64.b64encode(f.read()).decode("ascii")
+        except Exception:
+            pass
+    return info
+
+
+def _load_members_map(uid: str) -> Dict[str, Dict[str, str]]:
+    if not uid:
+        return {}
+    raw = load_json(_members_cache_path(uid), {})
+    out: Dict[str, Dict[str, str]] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if isinstance(v, dict):
+                out[str(k)] = {
+                    "uid": str(k),
+                    "name": str(v.get("name") or ""),
+                    "avatar": str(v.get("avatar") or ""),
+                }
+    elif isinstance(raw, list):
+        for v in raw:
+            if isinstance(v, dict) and v.get("uid"):
+                su = str(v["uid"])
+                out[su] = {"uid": su, "name": str(v.get("name") or ""), "avatar": str(v.get("avatar") or "")}
+    return out
+
+
+def _read_chat_json(path: str) -> dict:
+    data = load_json(path, {})
+    return data if isinstance(data, dict) else {}
+
+
+def handle_bot_dashboard(hub, d: dict) -> Dict[str, Any]:
+    from app.login import data as login_data
+    lite = bool(d.get("lite", False))
+    entry, uid = _resolve_bot_entry_and_uid(hub, d)
+    settings = read_settings(uid) if uid else {}
+    if not isinstance(settings, dict):
+        settings = {}
+
+    admin_set = {str(x) for x in settings.get("adminBot", []) if x}
+    high_set = {str(x) for x in settings.get("highAdmin", []) if x}
+    dev_set = {str(x) for x in settings.get("developerAdmin", []) if x}
+    block_set = {str(x) for x in settings.get("botBlocked", []) if x}
+    dontcare_set = {str(x) for x in settings.get("dontCare", []) if x}
+
+    cached_groups = load_json(_groups_cache_path(uid), []) if uid else []
+    members_map = _load_members_map(uid)
+    chat_base = os.path.join(_data_dir(), "chat_count", uid) if uid else ""
+    chat_global = _read_chat_json(os.path.join(chat_base, "global.json")) if chat_base else {}
+
+    group_map: Dict[str, Dict[str, Any]] = {}
+    if isinstance(cached_groups, list):
+        for g in cached_groups:
+            if not isinstance(g, dict):
+                continue
+            gid = str(g.get("id") or "").strip()
+            if not gid:
+                continue
+            group_map[gid] = {
+                "id": gid,
+                "name": str(g.get("name") or f"Nhóm {gid[-6:]}"),
+                "totalMember": int(g.get("totalMember") or 0),
+                "avatar": str(g.get("avatar") or ""),
+                "creatorId": str(g.get("creatorId") or ""),
+                "adminIds": [str(x) for x in g.get("adminIds", []) if x],
+                "memberUids": [str(x) for x in g.get("memberUids", []) if x],
+            }
+
+    def _add_gid(gid_val: Any):
+        s = str(gid_val or "").strip()
+        if not s or s in group_map:
+            return
+        group_map[s] = {
+            "id": s,
+            "name": f"Nhóm {s[-6:]}",
+            "totalMember": 0,
+            "avatar": "",
+            "creatorId": "",
+            "adminIds": [],
+            "memberUids": [],
+        }
+
+    for k in ("eventConfig", "botOn", "testMode", "antiBadWord"):
+        m = settings.get(k)
+        if isinstance(m, dict):
+            for gid_k in m.keys():
+                _add_gid(gid_k)
+    for gid_k in chat_global.keys():
+        _add_gid(gid_k)
+    for ak in ANTI_LIST_KEYS:
+        arr = settings.get(ak)
+        if isinstance(arr, list):
+            for gid_k in arr:
+                _add_gid(gid_k)
+
+    total_messages = 0
+    active_events_count = 0
+    active_anti_count = 0
+    active_groups_count = 0
+    unique_member_uids = set()
+    groups: List[Dict[str, Any]] = []
+
+    for gid, meta in group_map.items():
+        is_bot_on, events, anti = _extract_group_anti_events(settings, gid)
+        active_events_count += sum(1 for v in events.values() if v)
+        active_anti_count += sum(1 for ak in ANTI_LIST_KEYS if anti.get(ak)) + (1 if anti.get("antiBadWord") else 0)
+        if is_bot_on:
+            active_groups_count += 1
+
+        g_stat = chat_global.get(gid)
+        msg_count = int(g_stat.get("count", 0)) if isinstance(g_stat, dict) else 0
+        total_messages += msg_count
+
+        gp_chat = _read_chat_json(os.path.join(chat_base, f"group_{gid}.json")) if chat_base else {}
+        members, _ = _build_group_members_list(
+            gid, meta, members_map, gp_chat,
+            admin_set, high_set, dev_set, block_set, dontcare_set,
+        )
+        for m in members:
+            unique_member_uids.add(m["uid"])
+
+        g_entry: Dict[str, Any] = {
+            "id": gid,
+            "name": meta["name"],
+            "totalMember": meta["totalMember"] or len(members),
+            "cachedMembers": len(members),
+            "avatar": meta["avatar"],
+            "botOn": is_bot_on,
+            "events": events,
+            "anti": anti,
+            "msgCount": msg_count,
+        }
+        if not lite:
+            g_entry["members"] = members
+        groups.append(g_entry)
+
+    groups.sort(key=lambda g: (-g["msgCount"], -g["totalMember"]))
+
+    data_file = os.path.join(_data_dir(), "bot", f"Data-{uid}.json") if uid else ""
+    data_size_kb = 0.0
+    if data_file and os.path.isfile(data_file):
+        try:
+            data_size_kb = round(os.path.getsize(data_file) / 1024.0, 1)
+        except Exception:
+            pass
+
+    bg = _bg_info(include_preview=False)
+    is_main = bool(entry.get("is_main_bot")) if entry else False
+    live_client = login_data.get_client_by_id("main" if is_main else uid) if uid else None
+    if live_client is None and uid:
+        live_client = login_data.get_client_by_id(uid)
+    is_live = bool(live_client is not None and getattr(live_client, "listening", False))
+
+    with hub._lock:
+        logs = list(hub._logs)[-60:]
+
+    return {
+        "bot": {
+            "author_id": uid,
+            "zalo_uid": uid,
+            "zalo_name": (entry.get("username") if entry else None) or (getattr(live_client, "bot", None) if live_client else None) or "Zalo Bot",
+            "prefix": (entry.get("prefix") if entry else None) or (getattr(live_client, "prefix", None) if live_client else None) or ",",
+            "is_main_bot": is_main,
+            "status": "running" if is_live else ("waiting" if (entry and entry.get("status")) else "stopped"),
+            "is_running": is_live,
+            "active_groups_count": active_groups_count,
+            "has_custom_bg": bg["has_custom_bg"],
+            "bg_mode": bg["bg_mode"],
+            "bg_preview_url": bg["preview_url"],
+            "bg": bg,
+        },
+        "groups": groups,
+        "adv": _read_adv_data(),
+        "globalSettings": _build_global_settings_dict(settings),
+        "stats": {
+            "totalGroups": len(groups),
+            "activeGroupsCount": active_groups_count,
+            "totalUsers": len(unique_member_uids),
+            "totalMessages": total_messages,
+            "dataFileSizeKb": data_size_kb,
+            "activeEventsCount": active_events_count,
+            "activeAntiCount": active_anti_count,
+            "topGroups": [
+                {"id": g["id"], "name": g["name"], "msgCount": g["msgCount"], "totalMember": g["totalMember"]}
+                for g in groups[:10]
+            ],
+        },
+        "logs": logs,
+    }
+
+
+def handle_group_list(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    dash = handle_bot_dashboard(hub, {"author_id": uid, "lite": True})
+    groups = dash.get("groups", [])
+    q_norm = _strip_vn_accents(d.get("q") or "").strip()
+    if q_norm:
+        groups = [
+            g for g in groups
+            if q_norm in _strip_vn_accents(g.get("name", "")) or q_norm in str(g.get("id", "")).lower()
+        ]
+    total = len(groups)
+    offset = max(0, int(d.get("offset", 0) or 0))
+    limit = max(1, min(500, int(d.get("limit", 200) or 200)))
+    return {
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "groups": groups[offset:offset + limit],
+    }
+
+
+def handle_group_members_list(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    settings = read_settings(uid) if uid else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    admin_set = {str(x) for x in settings.get("adminBot", []) if x}
+    high_set = {str(x) for x in settings.get("highAdmin", []) if x}
+    dev_set = {str(x) for x in settings.get("developerAdmin", []) if x}
+    block_set = {str(x) for x in settings.get("botBlocked", []) if x}
+    dontcare_set = {str(x) for x in settings.get("dontCare", []) if x}
+
+    cached_groups = load_json(_groups_cache_path(uid), []) if uid else []
+    meta = next(
+        (g for g in cached_groups if isinstance(g, dict) and str(g.get("id") or "") == gid),
+        {"id": gid, "name": f"Nhóm {gid[-6:]}", "totalMember": 0, "creatorId": "", "adminIds": [], "memberUids": []},
+    )
+    members_map = _load_members_map(uid)
+    chat_base = os.path.join(_data_dir(), "chat_count", uid) if uid else ""
+    gp_chat = _read_chat_json(os.path.join(chat_base, f"group_{gid}.json")) if chat_base else {}
+
+    all_members, resolved_names = _build_group_members_list(
+        gid, meta, members_map, gp_chat,
+        admin_set, high_set, dev_set, block_set, dontcare_set,
+    )
+    counts = {
+        "all": len(all_members),
+        "leaders": sum(1 for m in all_members if m["groupRole"] in ("owner", "deputy")),
+        "admins": sum(1 for m in all_members if m["isAdmin"] or m["isHighAdmin"] or m["isDev"]),
+        "blocked": sum(1 for m in all_members if m["isBlocked"]),
+        "top_chat": sum(1 for m in all_members if m["msgCount"] > 0),
+    }
+
+    flt = str(d.get("filter") or "all").strip().lower()
+    if flt == "leaders":
+        filtered = [m for m in all_members if m["groupRole"] in ("owner", "deputy")]
+    elif flt == "admins":
+        filtered = [m for m in all_members if m["isAdmin"] or m["isHighAdmin"] or m["isDev"]]
+    elif flt == "blocked":
+        filtered = [m for m in all_members if m["isBlocked"]]
+    elif flt == "top_chat":
+        filtered = sorted([m for m in all_members if m["msgCount"] > 0], key=lambda m: -m["msgCount"])
+    else:
+        filtered = all_members
+
+    q_norm = _strip_vn_accents(d.get("q") or "").strip()
+    if q_norm:
+        filtered = [
+            m for m in filtered
+            if q_norm in _strip_vn_accents(m.get("name", "")) or q_norm in str(m.get("uid", "")).lower()
+        ]
+
+    total = len(filtered)
+    offset = max(0, int(d.get("offset", 0) or 0))
+    limit = max(1, min(500, int(d.get("limit", 100) or 100)))
+    return {
+        "group": {
+            "id": gid,
+            "name": str(meta.get("name") or f"Nhóm {gid[-6:]}"),
+            "totalMember": int(meta.get("totalMember") or len(all_members)),
+            "cachedMembers": len(all_members),
+            "resolvedNames": resolved_names,
+        },
+        "counts": counts,
+        "filter": flt,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "members": filtered[offset:offset + limit],
+    }
+
+
+def handle_group_anti_toggle_all(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    enabled = bool(d.get("enabled", False))
+    include_bw = bool(d.get("includeBadWord", True))
+    include_tm = bool(d.get("includeTestMode", True))
+    anti_patch: Dict[str, Any] = {ak: enabled for ak in ANTI_LIST_KEYS}
+    if include_bw:
+        anti_patch["antiBadWord"] = enabled
+    if include_tm:
+        anti_patch["testMode"] = enabled
+    return handle_group_settings_update(hub, {
+        "author_id": uid,
+        "groupId": d.get("groupId"),
+        "scopeAll": bool(d.get("scopeAll", False)),
+        "anti": anti_patch,
+        "compact": bool(d.get("compact", True)),
+    })
+
+
+def handle_group_events_toggle_all(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    enabled = bool(d.get("enabled", False))
+    return handle_group_settings_update(hub, {
+        "author_id": uid,
+        "groupId": d.get("groupId"),
+        "scopeAll": bool(d.get("scopeAll", False)),
+        "events": {ek: enabled for ek in EVENT_KEYS},
+        "compact": bool(d.get("compact", True)),
+    })
+
+
+def handle_group_badwords_update(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    words = _parse_badwords(d.get("words") if "words" in d else d.get("badWords", []))
+    anti_patch: Dict[str, Any] = {"badWords": words}
+    if isinstance(d.get("enabled"), bool):
+        anti_patch["antiBadWord"] = d["enabled"]
+    return handle_group_settings_update(hub, {
+        "author_id": uid,
+        "groupId": gid,
+        "anti": anti_patch,
+        "compact": bool(d.get("compact", True)),
+    })
+
+
+def handle_group_settings_update(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID (hãy đăng nhập QR hoặc truyền author_id)")
+
+    scope_all = bool(d.get("scopeAll", False))
+    group_id = str(d.get("groupId") or "").strip()
+    bot_on = d.get("botOn")
+    events = d.get("events")
+    anti = d.get("anti")
+    max_groups = int(d.get("max_groups", 0) or 0)
+    compact = bool(d.get("compact", False))
+
+    target_ids: List[str] = []
+    if scope_all:
+        dash = handle_bot_dashboard(hub, {"author_id": uid, "lite": True})
+        target_ids = [str(g["id"]) for g in dash.get("groups", []) if g.get("id")]
+        if not target_ids:
+            raise ValueError("Chưa có nhóm nào để áp dụng")
+    else:
+        if not group_id:
+            raise ValueError("Thiếu groupId")
+        target_ids = [group_id]
+
+    turned_on_feature = bool(
+        (isinstance(events, dict) and any(v is True for v in events.values()))
+        or (isinstance(anti, dict) and any(k != "badWords" and v is True for k, v in anti.items()))
+    )
+
+    def _mut(settings: dict) -> dict:
+        settings["eventConfig"] = settings["eventConfig"] if isinstance(settings.get("eventConfig"), dict) else {}
+        settings["botOn"] = settings["botOn"] if isinstance(settings.get("botOn"), dict) else {}
+        settings["testMode"] = settings["testMode"] if isinstance(settings.get("testMode"), dict) else {}
+        settings["antiBadWord"] = settings["antiBadWord"] if isinstance(settings.get("antiBadWord"), dict) else {}
+
+        if bot_on is True and max_groups > 0:
+            projected = {str(k) for k, v in settings["botOn"].items() if v}
+            projected.update(target_ids)
+            if len(projected) > max_groups:
+                raise ValueError(f"Vượt quá giới hạn {max_groups} nhóm đang bật")
+
+        for gid in target_ids:
+            if isinstance(bot_on, bool):
+                settings["botOn"][gid] = bot_on
+            elif turned_on_feature and gid not in settings["botOn"]:
+                active_cnt = sum(1 for v in settings["botOn"].values() if v)
+                if max_groups == 0 or active_cnt < max_groups:
+                    settings["botOn"][gid] = True
+
+            if isinstance(events, dict):
+                ec = settings["eventConfig"].get(gid) if isinstance(settings["eventConfig"].get(gid), dict) else {}
+                for ek in EVENT_KEYS:
+                    if isinstance(events.get(ek), bool):
+                        ec[ek] = events[ek]
+                settings["eventConfig"][gid] = ec
+
+            if isinstance(anti, dict):
+                for ak in ANTI_LIST_KEYS:
+                    if isinstance(anti.get(ak), bool):
+                        settings[ak] = _set_list_item(settings.get(ak), gid, anti[ak])
+                if isinstance(anti.get("testMode"), bool):
+                    settings["testMode"][gid] = anti["testMode"]
+                if isinstance(anti.get("antiBadWord"), bool) or "badWords" in anti:
+                    bw = settings["antiBadWord"].get(gid) if isinstance(settings["antiBadWord"].get(gid), dict) else {"enabled": False, "words": []}
+                    if isinstance(anti.get("antiBadWord"), bool):
+                        bw["enabled"] = anti["antiBadWord"]
+                    if "badWords" in anti:
+                        bw["words"] = _parse_badwords(anti.get("badWords"))
+                    settings["antiBadWord"][gid] = bw
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    if compact:
+        gid0 = target_ids[0]
+        b_on, ev_out, anti_out = _extract_group_anti_events(new_settings, gid0)
+        return {"groupIds": target_ids, "groupId": gid0, "botOn": b_on, "events": ev_out, "anti": anti_out}
+    return handle_bot_dashboard(hub, {"author_id": uid})
+
+
+def handle_global_settings_update(hub, d: dict) -> Dict[str, Any]:
+    entry, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID (hãy đăng nhập QR hoặc truyền author_id)")
+
+    def _mut(settings: dict) -> dict:
+        for k in ("privateChatOff", "ghostStatus", "undoMode", "autoAcceptFriend"):
+            if isinstance(d.get(k), bool):
+                settings[k] = d[k]
+        if "adminBot" in d:
+            settings["adminBot"] = _parse_uid_list(d.get("adminBot"), max_items=50)
+        if "highAdmin" in d:
+            settings["highAdmin"] = _parse_uid_list(d.get("highAdmin"), max_items=50)
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+
+    new_prefix = None
+    if isinstance(d.get("prefix"), str) and d["prefix"].strip():
+        new_prefix = d["prefix"].strip()[:5]
+        if entry is not None:
+            cfg = hub._load_login()
+            for b in cfg.get("data", []):
+                if isinstance(b, dict) and str(b.get("author_id") or "") == uid:
+                    b["prefix"] = new_prefix
+                    b["group_prefix"] = new_prefix
+                    b["private_prefix"] = new_prefix
+            hub._save_login(cfg)
+        client = _resolve_client_for_uid(hub, uid)
+        if client is not None and hasattr(client, "set_prefix_live"):
+            client.set_prefix_live(new_prefix)
+
+    if d.get("compact"):
+        return {
+            "prefix": new_prefix or ((entry.get("prefix") if entry else None) or ","),
+            "globalSettings": _build_global_settings_dict(new_settings),
+        }
+    return handle_bot_dashboard(hub, {"author_id": uid})
+
+
+def handle_user_role_action(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID (hãy đăng nhập QR hoặc truyền author_id)")
+    raw_targets = d.get("uids") if "uids" in d else (d.get("uid") or d.get("targetUid") or "")
+    targets = _parse_uid_list(raw_targets, max_items=50)
+    action = str(d.get("action") or "").strip()
+    if not targets:
+        raise ValueError("Thiếu UID người dùng")
+
+    def _mut(settings: dict) -> dict:
+        for target in targets:
+            if action == "add_admin":
+                settings["adminBot"] = _set_list_item(settings.get("adminBot"), target, True)
+            elif action == "remove_admin":
+                settings["adminBot"] = _set_list_item(settings.get("adminBot"), target, False)
+            elif action == "add_high_admin":
+                settings["highAdmin"] = _set_list_item(settings.get("highAdmin"), target, True)
+            elif action == "remove_high_admin":
+                settings["highAdmin"] = _set_list_item(settings.get("highAdmin"), target, False)
+            elif action == "add_dev":
+                settings["developerAdmin"] = _set_list_item(settings.get("developerAdmin"), target, True)
+            elif action == "remove_dev":
+                settings["developerAdmin"] = _set_list_item(settings.get("developerAdmin"), target, False)
+            elif action == "block_bot":
+                if (
+                    _list_contains(settings.get("adminBot"), target)
+                    or _list_contains(settings.get("highAdmin"), target)
+                    or _list_contains(settings.get("developerAdmin"), target)
+                ):
+                    raise ValueError(f"Không thể chặn {target} vì đang là Admin bot. Hãy gỡ quyền Admin trước.")
+                settings["botBlocked"] = _set_list_item(settings.get("botBlocked"), target, True)
+            elif action == "unblock_bot":
+                settings["botBlocked"] = _set_list_item(settings.get("botBlocked"), target, False)
+            elif action == "add_dontcare":
+                settings["dontCare"] = _set_list_item(settings.get("dontCare"), target, True)
+            elif action == "remove_dontcare":
+                settings["dontCare"] = _set_list_item(settings.get("dontCare"), target, False)
+            else:
+                raise ValueError(f"Hành động không hợp lệ: {action}")
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    if d.get("compact"):
+        return {
+            "uids": targets,
+            "action": action,
+            "globalSettings": _build_global_settings_dict(new_settings),
+        }
+    return handle_bot_dashboard(hub, {"author_id": uid})
+
+
+def handle_adv_get(hub, d: dict) -> Dict[str, Any]:
+    return _read_adv_data()
+
+
+def _ensure_adv_scheduler(client) -> None:
+    if client is None or getattr(client, "_adv_scheduler_started", False):
+        return
+    try:
+        from src.command.chat_bot.adv import adv_scheduler
+        client._adv_scheduler_started = True
+        threading.Thread(target=adv_scheduler, args=(client,), name="adv-scheduler", daemon=True).start()
+    except Exception:
+        pass
+
+
+def handle_adv_groups_list(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    adv = _read_adv_data()
+    mode = adv["mode"]
+    allow_set = set(adv["allowGroups"])
+    disable_set = set(adv["disableGroups"])
+
+    dash = handle_bot_dashboard(hub, {"author_id": uid, "lite": True})
+    all_groups = dash.get("groups", [])
+    q_norm = _strip_vn_accents(d.get("q") or "").strip()
+
+    rows: List[Dict[str, Any]] = []
+    allowed_count = 0
+    for g in all_groups:
+        gid = str(g.get("id") or "")
+        is_disabled = gid in disable_set
+        is_allowed = (gid in allow_set and not is_disabled) if mode == "allow" else (not is_disabled)
+        if is_allowed:
+            allowed_count += 1
+        if q_norm and q_norm not in _strip_vn_accents(g.get("name", "")) and q_norm not in gid.lower():
+            continue
+        rows.append({
+            "id": gid,
+            "name": g.get("name") or f"Nhóm {gid[-6:]}",
+            "totalMember": int(g.get("totalMember") or 0),
+            "botOn": bool(g.get("botOn")),
+            "allowed": is_allowed,
+            "disabled": is_disabled,
+        })
+
+    return {
+        "mode": mode,
+        "allowGroups": adv["allowGroups"],
+        "disableGroups": adv["disableGroups"],
+        "allowedCount": allowed_count,
+        "total": len(all_groups),
+        "groups": rows,
+    }
+
+
+def handle_adv_groups_update(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    _, _, dis_p, _ = _adv_paths()
+    allow_p = _adv_allow_path()
+
+    with _ADV_LOCK:
+        dis_raw = load_json(dis_p, [])
+        dis_list = list(dict.fromkeys(str(x).strip() for x in (dis_raw if isinstance(dis_raw, list) else []) if str(x).strip()))
+        allow_cfg = load_json(allow_p, {})
+        if not isinstance(allow_cfg, dict):
+            allow_cfg = {}
+        mode = "allow" if allow_cfg.get("mode") == "allow" else "blacklist"
+        allow_list = list(dict.fromkeys(str(x).strip() for x in (allow_cfg.get("groups") or []) if str(x).strip()))
+
+        if d.get("selectAll") is True:
+            mode = "blacklist"
+            dis_list = []
+            allow_list = []
+        elif d.get("clearAll") is True:
+            mode = "allow"
+            allow_list = []
+        else:
+            if d.get("mode") in ("allow", "blacklist"):
+                mode = str(d["mode"])
+            if "allowGroups" in d and isinstance(d.get("allowGroups"), list):
+                allow_list = list(dict.fromkeys(str(x).strip() for x in d["allowGroups"] if str(x).strip()))
+                if d.get("mode") not in ("allow", "blacklist"):
+                    mode = "allow"
+            if "disableGroups" in d and isinstance(d.get("disableGroups"), list):
+                dis_list = list(dict.fromkeys(str(x).strip() for x in d["disableGroups"] if str(x).strip()))
+            if d.get("groupId") is not None and isinstance(d.get("allowed"), bool):
+                gid = str(d.get("groupId") or "").strip()
+                want = bool(d["allowed"])
+                if gid:
+                    if mode == "allow":
+                        allow_list = _set_list_item(allow_list, gid, want)
+                        if want:
+                            dis_list = _set_list_item(dis_list, gid, False)
+                    else:
+                        dis_list = _set_list_item(dis_list, gid, not want)
+
+        save_json(dis_p, dis_list)
+        save_json(allow_p, {"mode": mode, "groups": allow_list})
+
+    return handle_adv_groups_list(hub, {"author_id": uid})
+
+
+def handle_adv_update(hub, d: dict) -> Dict[str, Any]:
+    cfg_p, st_p, dis_p, card_p = _adv_paths()
+    allow_p = _adv_allow_path()
+    with _ADV_LOCK:
+        cfg = load_json(cfg_p, {})
+        st = load_json(st_p, dict(_DEFAULT_ADV_STATUS))
+        card = load_json(card_p, dict(_DEFAULT_ADV_CARD))
+        allow_cfg = load_json(allow_p, {})
+        if not isinstance(cfg, dict):
+            cfg = {}
+        if not isinstance(st, dict):
+            st = dict(_DEFAULT_ADV_STATUS)
+        if not isinstance(card, dict):
+            card = dict(_DEFAULT_ADV_CARD)
+        if not isinstance(allow_cfg, dict):
+            allow_cfg = {}
+
+        if isinstance(d.get("on"), bool):
+            st["on"] = d["on"]
+        if isinstance(d.get("text_enabled"), bool):
+            st["text_enabled"] = d["text_enabled"]
+        if d.get("interval_min") is not None:
+            st["interval_min"] = max(5, min(1440, int(d["interval_min"] or 60)))
+        if isinstance(d.get("content"), str):
+            cfg["content"] = d["content"][:4000]
+        if isinstance(d.get("disableGroups"), list):
+            dis_clean = list(dict.fromkeys(str(x).strip() for x in d["disableGroups"] if str(x).strip()))
+            save_json(dis_p, dis_clean)
+        if d.get("mode") in ("allow", "blacklist") or isinstance(d.get("allowGroups"), list):
+            mode = str(d["mode"]) if d.get("mode") in ("allow", "blacklist") else (
+                "allow" if isinstance(d.get("allowGroups"), list) else ("allow" if allow_cfg.get("mode") == "allow" else "blacklist")
+            )
+            groups = (
+                list(dict.fromkeys(str(x).strip() for x in d["allowGroups"] if str(x).strip()))
+                if isinstance(d.get("allowGroups"), list)
+                else list(dict.fromkeys(str(x).strip() for x in (allow_cfg.get("groups") or []) if str(x).strip()))
+            )
+            save_json(allow_p, {"mode": mode, "groups": groups})
+        if isinstance(d.get("card"), dict):
+            c_in = d["card"]
+            if isinstance(c_in.get("enabled"), bool):
+                card["enabled"] = c_in["enabled"]
+            if isinstance(c_in.get("user_id"), str):
+                card["user_id"] = c_in["user_id"].strip()
+            if isinstance(c_in.get("phone"), str):
+                card["phone"] = c_in["phone"].strip()
+            if isinstance(c_in.get("message"), str):
+                card["message"] = c_in["message"][:1000]
+
+        save_json(cfg_p, cfg)
+        save_json(st_p, st)
+        save_json(card_p, card)
+
+    if st.get("on"):
+        _, uid = _resolve_bot_entry_and_uid(hub, d)
+        _ensure_adv_scheduler(_resolve_client_for_uid(hub, uid))
+
+    if d.get("compact"):
+        return {"adv": _read_adv_data()}
+    return handle_bot_dashboard(hub, d)
+
+
+def handle_adv_broadcast(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    client = _resolve_client_for_uid(hub, uid)
+    if client is None:
+        raise ValueError("Chưa có bot nào đang hoạt động để gửi ADV")
+    from src.command.chat_bot.adv import adv_broadcast
+    threading.Thread(target=adv_broadcast, args=(client,), name="adv-broadcast-now", daemon=True).start()
+    return {"triggered": True}
+
+
+def handle_bg_get(hub, d: dict) -> Dict[str, Any]:
+    return _bg_info(include_preview=bool(d.get("include_preview", False)))
+
+
+def handle_bg_set(hub, d: dict) -> Dict[str, Any]:
+    img_b64 = d.get("image_b64")
+    img_url = str(d.get("image_url") or "").strip()
+    raw_bytes = None
+
+    if isinstance(img_b64, str) and img_b64.strip():
+        s = img_b64.strip()
+        if "," in s and s.startswith("data:image/"):
+            s = s.split(",", 1)[1]
+        # Reject oversized base64 before decoding to protect Render 512MB RAM.
+        if len(s) > int(_MAX_BG_BYTES * 1.4):
+            raise ValueError("Ảnh quá lớn (tối đa 5 MB)")
+        try:
+            raw_bytes = base64.b64decode(s)
+        except Exception:
+            raise ValueError("Dữ liệu base64 ảnh không hợp lệ")
+        if len(raw_bytes) > _MAX_BG_BYTES:
+            raise ValueError("Ảnh quá lớn (tối đa 5 MB)")
+    elif img_url.startswith(("http://", "https://")):
+        r = requests.get(img_url, timeout=15, stream=True, headers={"User-Agent": "Mozilla/5.0"})
+        r.raise_for_status()
+        buf = bytearray()
+        for chunk in r.iter_content(chunk_size=65536):
+            buf.extend(chunk)
+            if len(buf) > _MAX_BG_BYTES:
+                raise ValueError("Ảnh tải về vượt quá 5 MB")
+        raw_bytes = bytes(buf)
+    else:
+        raise ValueError("Thiếu image_b64 hoặc image_url hợp lệ")
+
+    if not raw_bytes:
+        raise ValueError("Dữ liệu ảnh trống")
+
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            rgb = im.convert("RGB")
+            if max(rgb.size) > _MAX_BG_DIM:
+                rgb.thumbnail((_MAX_BG_DIM, _MAX_BG_DIM), Image.Resampling.LANCZOS)
+            os.makedirs(os.path.dirname(GLOBAL_BG_PATH), exist_ok=True)
+            tmp_path = f"{GLOBAL_BG_PATH}.tmp.{threading.get_ident()}"
+            rgb.save(tmp_path, format="JPEG", quality=92, optimize=True)
+            os.replace(tmp_path, GLOBAL_BG_PATH)
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"Không xử lý được ảnh nền: {e}")
+
+    clear_global_bg_cache()
+    return _bg_info(include_preview=bool(d.get("include_preview", False)))
+
+
+def handle_bg_reset(hub, d: dict) -> Dict[str, Any]:
+    if os.path.isfile(GLOBAL_BG_PATH):
+        try:
+            os.remove(GLOBAL_BG_PATH)
+        except Exception as e:
+            raise ValueError(f"Không xoá được ảnh nền: {e}")
+    clear_global_bg_cache()
+    return {
+        "has_custom_bg": False,
+        "bg_mode": "off" if d.get("mode") == "off" else "default",
+        "preview_url": "",
+        "width": 0,
+        "height": 0,
+        "bytes": 0,
+    }
+
+
+def _extract_member_ids(ginfo: Any) -> List[str]:
+    if not isinstance(ginfo, dict):
+        ginfo = getattr(ginfo, "__dict__", {}) or {}
+    raw = ginfo.get("memVerList") or ginfo.get("memberIds") or ginfo.get("mems") or []
+    out = []
+    for item in raw:
+        if isinstance(item, dict):
+            val = item.get("id") or item.get("uid") or item.get("userId")
+        else:
+            val = str(item).split("_", 1)[0]
+        if val:
+            out.append(str(val))
+    return list(dict.fromkeys(out))
+
+
+def handle_group_sync(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    client = _resolve_client_for_uid(hub, uid)
+    if client is None:
+        raise ValueError("Chưa có bot nào đang hoạt động để đồng bộ nhóm")
+    if not uid:
+        uid = str(getattr(client, "uid", "") or "")
+
+    all_res = client.fetchAllGroups()
+    grid_map = getattr(all_res, "gridVerMap", None) or {}
+    if not isinstance(grid_map, dict):
+        grid_map = {}
+    gids = list(grid_map.keys())
+
+    groups_out: List[Dict[str, Any]] = []
+    members_map = _load_members_map(uid)
+    new_members = 0
+
+    for gid in gids:
+        try:
+            info_obj = client.fetchGroupInfo(str(gid))
+            gmap = getattr(info_obj, "gridInfoMap", None) or {}
+            g = gmap.get(str(gid)) or {}
+            if not isinstance(g, dict):
+                g = getattr(g, "__dict__", {}) or {}
+            mem_ids = _extract_member_ids(g)
+            groups_out.append({
+                "id": str(gid),
+                "name": str(g.get("name") or f"Nhóm {str(gid)[-6:]}"),
+                "totalMember": int(g.get("totalMember") or g.get("memberCount") or len(mem_ids)),
+                "avatar": str(g.get("avt") or g.get("avatar") or g.get("fullAvt") or ""),
+                "creatorId": str(g.get("creatorId") or ""),
+                "adminIds": [str(x) for x in g.get("adminIds", []) if x],
+                "memberUids": mem_ids,
+            })
+            for muid in mem_ids:
+                if muid not in members_map:
+                    members_map[muid] = {"uid": muid, "name": "", "avatar": ""}
+                    new_members += 1
+        except Exception:
+            continue
+
+    save_json(_groups_cache_path(uid), groups_out)
+    if new_members:
+        save_json(_members_cache_path(uid), members_map)
+
+    return {
+        "synced_count": len(groups_out),
+        "synced_members": new_members,
+        "dashboard": handle_bot_dashboard(hub, {"author_id": uid}),
+    }
+
+
+def handle_group_members_sync(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    client = _resolve_client_for_uid(hub, uid)
+    if client is None:
+        raise ValueError("Chưa có bot nào đang hoạt động")
+    if not uid:
+        uid = str(getattr(client, "uid", "") or "")
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    max_fetch = max(0, min(500, int(d.get("max_fetch", 120) or 120)))
+    compact = bool(d.get("compact", True))
+
+    info_obj = client.fetchGroupInfo(gid)
+    gmap = getattr(info_obj, "gridInfoMap", None) or {}
+    g = gmap.get(gid) or {}
+    if not isinstance(g, dict):
+        g = getattr(g, "__dict__", {}) or {}
+    mem_ids = _extract_member_ids(g)
+    members_map = _load_members_map(uid)
+
+    # Harvest names/avatars already present in currentMems (0 extra HTTP calls!).
+    harvested = 0
+    for cm in (g.get("currentMems") or []):
+        if not isinstance(cm, dict):
+            cm = getattr(cm, "__dict__", {}) or {}
+        cuid = str(cm.get("id") or cm.get("uid") or "").strip()
+        if not cuid:
+            continue
+        if cuid not in mem_ids:
+            mem_ids.append(cuid)
+        cname = str(cm.get("dName") or cm.get("zaloName") or cm.get("displayName") or "").strip()
+        cavatar = str(cm.get("avatar") or "").strip()
+        if cname or cavatar:
+            existing = members_map.get(cuid) or {}
+            if not existing.get("name") and cname:
+                harvested += 1
+            members_map[cuid] = {
+                "uid": cuid,
+                "name": cname or existing.get("name") or "",
+                "avatar": cavatar or existing.get("avatar") or "",
+            }
+
+    # Update groups_cache_{uid}.json entry for this group.
+    cached_groups = load_json(_groups_cache_path(uid), [])
+    if not isinstance(cached_groups, list):
+        cached_groups = []
+    updated_meta = {
+        "id": gid,
+        "name": str(g.get("name") or f"Nhóm {gid[-6:]}"),
+        "totalMember": int(g.get("totalMember") or g.get("memberCount") or len(mem_ids)),
+        "avatar": str(g.get("avt") or g.get("avatar") or g.get("fullAvt") or ""),
+        "creatorId": str(g.get("creatorId") or ""),
+        "adminIds": [str(x) for x in g.get("adminIds", []) if x],
+        "memberUids": mem_ids,
+    }
+    idx = next((i for i, it in enumerate(cached_groups) if isinstance(it, dict) and str(it.get("id") or "") == gid), None)
+    if idx is not None:
+        cached_groups[idx] = updated_meta
+    else:
+        cached_groups.append(updated_meta)
+    save_json(_groups_cache_path(uid), cached_groups)
+
+    # Only fetch profiles missing a real cached name, capped at max_fetch per click.
+    missing = [muid for muid in mem_ids if not (members_map.get(muid) or {}).get("name")]
+    to_fetch = missing[:max_fetch]
+    resolved = harvested
+    for i in range(0, len(to_fetch), 30):
+        batch = list(to_fetch[i:i + 30])
+        try:
+            res = client.fetchUserInfo(batch)
+            for attr_name in ("changed_profiles", "unchanged_profiles"):
+                profiles = getattr(res, attr_name, None) or {}
+                if isinstance(profiles, dict):
+                    for puid, prof in profiles.items():
+                        if not isinstance(prof, dict):
+                            prof = getattr(prof, "__dict__", {}) or {}
+                        name = str(prof.get("zaloName") or prof.get("displayName") or "").strip()
+                        avatar = str(prof.get("avatar") or "").strip()
+                        if name or avatar:
+                            members_map[str(puid)] = {"uid": str(puid), "name": name, "avatar": avatar}
+                            resolved += 1
+        except Exception:
+            continue
+
+    save_json(_members_cache_path(uid), members_map)
+    remaining_missing = max(0, len(missing) - len(to_fetch))
+    result: Dict[str, Any] = {
+        "group_id": gid,
+        "total_members": updated_meta["totalMember"],
+        "cached_members": len(mem_ids),
+        "synced_members": resolved,
+        "remaining_missing": remaining_missing,
+    }
+    if not compact or d.get("include_members"):
+        result["members"] = handle_group_members_list(hub, {"author_id": uid, "groupId": gid, "limit": 200})
+    if d.get("include_dashboard"):
+        result["dashboard"] = handle_bot_dashboard(hub, {"author_id": uid})
+    return result
+
+
+def handle_stats_reset(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if uid:
+        chatCounter.reset_data(uid)
+    return handle_bot_dashboard(hub, {"author_id": uid})
+
+
+def handle_bot_manual_login(hub, d: dict) -> Dict[str, Any]:
+    from app.login.utils import parse_cookie_input
+    from app.login import data as login_data
+
+    imei = str(d.get("imei") or "").strip()
+    cookie_raw = d.get("cookie") or d.get("session_cookies") or ""
+    if not imei or len(imei) < 10:
+        raise ValueError("IMEI không hợp lệ")
+    if isinstance(cookie_raw, dict):
+        session_cookies = cookie_raw
+    else:
+        session_cookies = parse_cookie_input(str(cookie_raw))
+    if not isinstance(session_cookies, dict) or not session_cookies.get("zpw_sek"):
+        raise ValueError("Không đọc được cookie zpw_sek hợp lệ")
+
+    prefix = str(d.get("prefix") or ",").strip()[:5] or ","
+    is_main = bool(d.get("is_main_bot", True))
+    cfg = hub._load_login()
+    items = cfg.setdefault("data", [])
+
+    if is_main:
+        for it in items:
+            if isinstance(it, dict) and it.get("is_main_bot"):
+                it["status"] = False
+
+    entry = {
+        "username": d.get("username") or None,
+        "author_id": str(d["author_id"]).strip() if d.get("author_id") else None,
+        "imei": imei,
+        "prefix": prefix,
+        "session_cookies": session_cookies,
+        "is_main_bot": is_main,
+        "status": True,
+        "het_han": None,
+        "private_prefix": prefix,
+        "group_prefix": prefix,
+    }
+    idx = next((i for i, it in enumerate(items) if isinstance(it, dict) and it.get("imei") == imei), None)
+    if idx is not None:
+        items[idx] = entry
+    else:
+        items.append(entry)
+    hub._save_login(cfg)
+
+    started = False
+    msg = "Đã lưu session"
+    if d.get("start", True):
+        started, msg = login_data.start_bot_item(entry)
+    return {"saved": True, "started": started, "msg": msg, "bots": hub._list_bots_data()}
+
+
+def handle_zalo_react(hub, d: dict) -> Dict[str, Any]:
+    import types as _types
+    from api.util.Enum import ThreadType
+    client = hub._resolve_client(d.get("bot_id") or d.get("author_id"))
+    if client is None:
+        raise ValueError("Chưa có bot nào đang hoạt động")
+    tid = str(d.get("threadId") or "").strip()
+    msg_id = str(d.get("msgId") or "").strip()
+    cli_id = str(d.get("cliMsgId") or "").strip()
+    if not tid or not msg_id or not cli_id:
+        raise ValueError("Thiếu threadId, msgId hoặc cliMsgId")
+    icon = str(d.get("icon") or "/-heart").strip() or "/-heart"
+    r_type = int(d.get("rType", 100000000) or 100000000)
+    count = max(1, min(10, int(d.get("count", 1) or 1)))
+    msg_type = str(d.get("msgType") or "webchat")
+    tt = ThreadType.USER if str(d.get("threadType") or "GROUP").upper() == "USER" else ThreadType.GROUP
+    msg_obj = _types.SimpleNamespace(msgId=msg_id, cliMsgId=cli_id, msgType=msg_type)
+    if count > 1 and hasattr(client, "sendMultiReaction"):
+        res = client.sendMultiReaction(msg_obj, icon, tid, tt, r_type, numreact=count)
+    else:
+        res = client.sendReaction(msg_obj, icon, tid, tt, r_type)
+    return {"reacted": True, "icon": icon, "count": count, "result": str(res)[:200]}
+
+
+def handle_zalo_sticker(hub, d: dict) -> Dict[str, Any]:
+    from api.util.Enum import ThreadType
+    client = hub._resolve_client(d.get("bot_id") or d.get("author_id"))
+    if client is None:
+        raise ValueError("Chưa có bot nào đang hoạt động")
+    tid = str(d.get("threadId") or "").strip()
+    sticker_id = d.get("stickerId")
+    cate_id = d.get("cateId")
+    if not tid or sticker_id is None or cate_id is None:
+        raise ValueError("Thiếu threadId, stickerId hoặc cateId")
+    st_type = int(d.get("stickerType", 1) or 1)
+    tt = ThreadType.USER if str(d.get("threadType") or "GROUP").upper() == "USER" else ThreadType.GROUP
+    res = client.sendSticker(st_type, int(sticker_id), int(cate_id), tid, tt)
+    return {"sent": True, "stickerId": int(sticker_id), "cateId": int(cate_id), "result": str(res)[:200]}
+
+
+def handle_icon_settings_get(hub, d: dict) -> Dict[str, Any]:
+    from src.services.utils import rep_react
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    settings = read_settings(uid) if uid else {}
+    gs = _build_global_settings_dict(settings if isinstance(settings, dict) else {})
+    rr = dict(rep_react.get_config() or {})
+    return {
+        "cmdAutoReact": gs["cmdAutoReact"],
+        "cmdReactIcon": gs["cmdReactIcon"],
+        "repReact": rr,
+    }
+
+
+def handle_icon_settings_update(hub, d: dict) -> Dict[str, Any]:
+    from src.services.utils import rep_react
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if uid and ("cmdAutoReact" in d or "cmdReactIcon" in d):
+        def _mut(settings: dict) -> dict:
+            if isinstance(d.get("cmdAutoReact"), bool):
+                settings["cmdAutoReact"] = d["cmdAutoReact"]
+            if isinstance(d.get("cmdReactIcon"), str) and d["cmdReactIcon"].strip():
+                settings["cmdReactIcon"] = d["cmdReactIcon"].strip()[:32]
+            return settings
+        update_settings(uid, _mut)
+
+    rr_in = d.get("repReact") if isinstance(d.get("repReact"), dict) else d
+    if isinstance(rr_in.get("enabled"), bool):
+        rep_react.set_enabled(rr_in["enabled"])
+    if rr_in.get("chance") is not None:
+        try:
+            rep_react.set_chance(int(rr_in["chance"]))
+        except Exception:
+            pass
+    if isinstance(rr_in.get("add_icon"), str) and rr_in["add_icon"].strip():
+        rep_react.add_icon(rr_in["add_icon"].strip()[:32])
+    if isinstance(rr_in.get("del_icon"), str) and rr_in["del_icon"].strip():
+        rep_react.del_icon(rr_in["del_icon"].strip()[:32])
+    if isinstance(rr_in.get("custom_icons"), list):
+        cfg = rep_react.get_config()
+        cfg["custom_icons"] = list(dict.fromkeys(str(x).strip()[:32] for x in rr_in["custom_icons"] if str(x).strip()))[:50]
+        rep_react._save_config(cfg)
+
+    return handle_icon_settings_get(hub, {"author_id": uid})

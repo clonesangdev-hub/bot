@@ -1,0 +1,49 @@
+{
+  "players": {
+    "647719623320781871": {
+      "name": "Con Cu Aura Narusaker",
+      "balance": 5500000,
+      "total_win": 10000,
+      "total_lose": 10000,
+      "games": 2,
+      "last_daily": "2026-08-23",
+      "banned": false,
+      "reg_time": "2026-08-23"
+    },
+    "2666419976383010259": {
+      "name": "Xuân Hội",
+      "balance": 5000000,
+      "total_win": 0,
+      "total_lose": 0,
+      "games": 0,
+      "last_daily": null,
+      "banned": false,
+      "reg_time": "2026-08-26"
+    },
+    "8176527607261608106": {
+      "name": "Trần Hạo Namᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠᅠ卍",
+      "balance": 5000000,
+      "total_win": 0,
+      "total_lose": 0,
+      "games": 0,
+      "last_daily": null,
+      "banned": false,
+      "reg_time": "2026-08-27"
+    },
+    "6072809497793176468": {
+      "name": "Anh Thiện",
+      "balance": 5000000,
+      "total_win": 0,
+      "total_lose": 0,
+      "games": 0,
+      "last_daily": null,
+      "banned": false,
+      "reg_time": "2026-08-29"
+    }
+  },
+  "jackpots": {
+    "taixiu": 1000000,
+    "chanle": 1000000,
+    "baucua": 1000000
+  }
+}
