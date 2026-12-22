@@ -197,9 +197,9 @@ def _reply_rich(self, data, threadId, type, parts, quote=True, userId=None):
             except Exception:
                 return None
 def load_command_config(uid: str) -> dict:
-    path = f'data/config/bot/Data-{uid}.json'
-    data = load_json(path, {'command': []})
-    return {c['name']: c for c in data.get('command', [])}
+    data = read_settings(uid) or {}
+    cmds = data.get('command', [])
+    return {c['name']: c for c in cmds if isinstance(c, dict) and 'name' in c}
 def load_full_bot_config(uid: str) -> dict:
     path = f'data/config/bot/Data-{uid}.json'
     return load_json(path, {'command': [], 'offThreads': []})
@@ -306,6 +306,14 @@ def loader(self, command_dir: str) -> dict:
             except Exception as e:
                 logger.error(f'Load thất bại: {path} | {e}')
     write_command_config(self.uid, commands)
+    seen_hooks = set()
+    hooks = []
+    for _iname, _ideps in commands.items():
+        _hook = _ideps.get('intercept')
+        if callable(_hook) and id(_hook) not in seen_hooks:
+            seen_hooks.add(id(_hook))
+            hooks.append((_iname, _hook))
+    self._intercept_hooks = hooks
     return commands
 class commandHandles:
     _cooldown_cache: dict = {}
@@ -515,18 +523,24 @@ class commandHandles:
     _SPAM_LOCK_SEC = 10
     _spam_hits: dict = {}
     _spam_locked: dict = {}
+    _bot_uids_cache: tuple = (0, 0, frozenset())
     def _is_bot_uid(self, userId) -> bool:
         try:
-            if str(userId) == str(self.uid):
+            uid_s = str(userId)
+            if uid_s == str(self.uid):
                 return True
         except Exception:
-            pass
+            return False
         try:
-            from src.services.utils.jsonio import load_json
             from api.util.paths import logindb
-            data_config = load_json(logindb)
-            bot_uids = {str(b.get('uid')) for b in data_config.get('data', []) if b.get('uid')}
-            if str(userId) in bot_uids:
+            st = os.stat(logindb)
+            cm, cs, cuids = commandHandles._bot_uids_cache
+            if cm != st.st_mtime_ns or cs != st.st_size:
+                from src.services.utils.jsonio import load_json
+                data_config = load_json(logindb)
+                cuids = frozenset(str(b.get('uid')) for b in (data_config.get('data', []) if isinstance(data_config, dict) else []) if b.get('uid'))
+                commandHandles._bot_uids_cache = (st.st_mtime_ns, st.st_size, cuids)
+            if uid_s in cuids:
                 return True
         except Exception:
             pass
@@ -552,48 +566,40 @@ class commandHandles:
         self._spam_hits[userId] = []
         self._spam_locked[userId] = now + self._SPAM_LOCK_SEC
         return True
-    def loadcommands(self, message, data, userId: str, threadId: str, type):
+    def loadcommands(self, message, data, userId: str, threadId: str, type) -> bool:
         text = removeMention(self, data)
         if not text:
-            return
+            return False
         tokens = text.split()
         if not tokens:
-            return
-        if self._check_spam_lock(userId, threadId, type):
-            try:
-                for i in range(self._SPAM_LOCK_SEC, 0, -1):
-                    self.sendMultiReaction(data, '🕑', threadId, type, 102229, numreact=i)
-                    time.sleep(1)
-                    self.sendMultiReaction(data, '', threadId, type, -1, numreact=i)
-            except Exception as cd:
-                logger.errorw(f'Cooldown err {cd}')
-            return
-        _bot_on_map = read_settings(self.uid).get('botOn', {})
+            return False
+        _settings = read_settings(self.uid) or {}
+        _bot_on_map = _settings.get('botOn', {})
         _bot_is_off = not _bot_on_map.get(str(threadId))
         if _bot_is_off and self.permissionLevel(userId, threadId) < PermissionLevel.HIGH_ADMIN.value:
-            return
+            return False
         _pfx_raw = getattr(self, 'prefix', '') or ''
         _no_prefix_mode = not _pfx_raw or _pfx_raw.strip().lower() == 'none'
-        for _iname, _ideps in self.commands.items():
-            _hook = _ideps.get('intercept')
-            if not callable(_hook):
-                continue
+        _hooks = getattr(self, '_intercept_hooks', None)
+        if _hooks is None:
+            _hooks = [(_n, _d.get('intercept')) for _n, _d in self.commands.items() if callable(_d.get('intercept'))]
+        for _iname, _hook in _hooks:
             try:
                 if _hook(self, message, data, userId, threadId, type):
-                    return
+                    return True
             except Exception as e:
                 logger.errorw(f'[intercept] {_iname} lỗi: {e}')
         if _no_prefix_mode:
             has_prefix = True
             if has_prefix and (not text.strip()):
                 self._sendCommandHint(data, userId, threadId, type)
-                return
+                return True
             raw_cmd = tokens[0].lower()
         else:
             has_prefix = text.startswith(self.prefix)
             if has_prefix and (not text[len(self.prefix):].strip()):
                 self._sendCommandHint(data, userId, threadId, type)
-                return
+                return True
             raw_cmd = text[len(self.prefix):].split()[0].lower() if has_prefix else tokens[0].lower()
         config = load_command_config(self.uid)
         command = self.commands.get(raw_cmd)
@@ -607,16 +613,29 @@ class commandHandles:
         if not command:
             if has_prefix:
                 self._sendCommandSuggestions(data, userId, threadId, type, raw_cmd, config)
-            return
+                return True
+            return False
         self.rawCommand = raw_cmd
         self.commandName = real_cmd
         self.hasPrefix = has_prefix
         if not has_prefix and (not command.get('noPrefix', False)):
-            return
+            return False
+        if self._check_spam_lock(userId, threadId, type):
+            try:
+                from api.app.apiclient import pool as _bg_pool
+                def _send_cd_react():
+                    try:
+                        self.sendReaction(data, '🕑', threadId, type, 100000000)
+                    except Exception:
+                        pass
+                _bg_pool.submit(_send_cd_react)
+            except Exception as cd:
+                logger.errorw(f'Cooldown err {cd}')
+            return True
         conf = config.get(real_cmd, {})
         if not conf.get('status', command.get('status', True)):
-            return
-        _maintenance = read_settings(self.uid).get('maintenance', [])
+            return False
+        _maintenance = _settings.get('maintenance', [])
         if real_cmd in _maintenance:
             user_level_check = self.permissionLevel(userId, threadId)
             if user_level_check < PermissionLevel.HIGH_ADMIN.value:
@@ -631,12 +650,11 @@ class commandHandles:
                     _reply_rich(self, data, threadId, type, [(_ts_m['text'] + '\n', _tag_m), (f'Lệnh {real_cmd} hiện đang trong chế độ bảo trì.\nVui lòng quay lại sử dụng sau khi lệnh đã hoàn thiện!', 'f_12')])
                 except Exception:
                     self.replyMessageStyle(f'Lệnh {real_cmd} hiện đang trong chế độ bảo trì.\nVui lòng quay lại sử dụng sau khi lệnh đã hoàn thiện!', data, threadId, type, color='yl', title='WARNING', userId=userId)
-                return
+                return True
         level = conf.get('permission', command.get('permission', 0))
-        user_level = self.permissionLevel(userId, threadId)
         if not self.checkPermission(userId, threadId, level):
             self._sendNoPermission(data, userId, threadId, type, level)
-            return
+            return True
         if raw_cmd != real_cmd:
             if has_prefix and (not _no_prefix_mode):
                 text = text.replace(f'{self.prefix}{raw_cmd}', f'{self.prefix}{real_cmd}', 1)
@@ -649,20 +667,25 @@ class commandHandles:
             try:
                 from src.command.games._account_shared import check_frozen
                 if check_frozen(self, userId, threadId, type, data):
-                    return
+                    return True
             except Exception:
                 pass
-        _cmd_settings = read_settings(self.uid) or {}
-        if isinstance(_cmd_settings.get('cmdAutoReact'), bool):
-            _cmd_auto_react = _cmd_settings['cmdAutoReact']
+        if isinstance(_settings.get('cmdAutoReact'), bool):
+            _cmd_auto_react = _settings['cmdAutoReact']
         else:
             _cmd_auto_react = os.environ.get('CMD_AUTO_REACT', '1') == '1'
-        _cmd_react_icon = str(_cmd_settings.get('cmdReactIcon') or '/-thanks')
+        _cmd_react_icon = str(_settings.get('cmdReactIcon') or '/-thanks')
         from api.util.msg import Message
         try:
             if _cmd_auto_react:
+                def _async_react():
+                    try:
+                        self.sendReaction(data, _cmd_react_icon, threadId, type, 100000000)
+                    except Exception:
+                        pass
                 try:
-                    self.sendReaction(data, _cmd_react_icon, threadId, type, 100000000)
+                    from api.app.apiclient import pool as _bg_pool
+                    _bg_pool.submit(_async_react)
                 except Exception:
                     pass
             command['main'](self, Message(text=text), data, userId, threadId, type)
@@ -680,3 +703,4 @@ class commandHandles:
                     self.sendMessage(Message(text=f'Lệnh {real_cmd} bị lỗi: {err_name}: {e}'), threadId, type)
                 except Exception:
                     pass
+        return True

@@ -6,22 +6,31 @@ import threading
 from app.core.index import *
 STATE_PATH = os.path.join("data", "fping_state.json")
 _lock = threading.Lock()
+_STATE_CACHE = None
 def _load_state():
+    global _STATE_CACHE
     with _lock:
+        if _STATE_CACHE is not None:
+            return _STATE_CACHE
         if not os.path.exists(STATE_PATH):
-            return {}
+            _STATE_CACHE = {}
+            return _STATE_CACHE
         try:
             with open(STATE_PATH, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                _STATE_CACHE = data if isinstance(data, dict) else {}
         except Exception as e:
             logger.error(f"[fping] Failed to read {STATE_PATH}: {e}")
-            return {}
+            _STATE_CACHE = {}
+        return _STATE_CACHE
 def _save_state(state):
+    global _STATE_CACHE
     with _lock:
+        _STATE_CACHE = dict(state) if isinstance(state, dict) else {}
         try:
             os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
             with open(STATE_PATH, "w", encoding="utf-8") as f:
-                json.dump(state, f, indent=2, ensure_ascii=False)
+                json.dump(_STATE_CACHE, f, indent=2, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[fping] Failed to write {STATE_PATH}: {e}")
 def _is_enabled(threadId):

@@ -1,12 +1,14 @@
 import json
 import os
 import time
+import threading
 from collections import OrderedDict
 from ..util import utilzone
 from ..app import appstate
 from ..models import *
 
 _FETCH_CACHE_DISABLED = os.environ.get("DISABLE_FETCH_CACHE") == "1"
+_FETCH_CACHE_LOCK = threading.Lock()
 _USER_FETCH_TTL = 120
 _GROUP_FETCH_TTL = 120
 _USER_FETCH_MAX = 150
@@ -80,13 +82,14 @@ class FetchAPi:
         is_scalar = not isinstance(userId, (list, tuple, set, dict))
         cache_key = str(userId) if is_scalar else None
         if is_scalar and not _FETCH_CACHE_DISABLED:
-            cache = getattr(self, "_fetch_user_cache", None)
-            if cache is None:
-                cache = self._fetch_user_cache = OrderedDict()
-            hit = cache.get(cache_key)
-            if hit and hit[1] > time.time():
-                cache.move_to_end(cache_key)
-                return hit[0]
+            with _FETCH_CACHE_LOCK:
+                cache = getattr(self, "_fetch_user_cache", None)
+                if cache is None:
+                    cache = self._fetch_user_cache = OrderedDict()
+                hit = cache.get(cache_key)
+                if hit and hit[1] > time.time():
+                    cache.move_to_end(cache_key)
+                    return hit[0]
         params = {
             "zpw_ver": 645,
             "zpw_type": self.apiLogintype
@@ -123,13 +126,14 @@ class FetchAPi:
                     results = {"error_code": 1337, "error_message": results}
             obj = User.fromDict(results, None)
             if is_scalar and not _FETCH_CACHE_DISABLED and not (isinstance(results, dict) and results.get("error_code")):
-                cache = getattr(self, "_fetch_user_cache", None)
-                if cache is None:
-                    cache = self._fetch_user_cache = OrderedDict()
-                cache[cache_key] = (obj, time.time() + _USER_FETCH_TTL)
-                cache.move_to_end(cache_key)
-                while len(cache) > _USER_FETCH_MAX:
-                    cache.popitem(last=False)
+                with _FETCH_CACHE_LOCK:
+                    cache = getattr(self, "_fetch_user_cache", None)
+                    if cache is None:
+                        cache = self._fetch_user_cache = OrderedDict()
+                    cache[cache_key] = (obj, time.time() + _USER_FETCH_TTL)
+                    cache.move_to_end(cache_key)
+                    while len(cache) > _USER_FETCH_MAX:
+                        cache.popitem(last=False)
             return obj
         error_code = data.get("error_code")
         error_message = data.get("error_message") or data.get("data")
@@ -138,13 +142,14 @@ class FetchAPi:
         is_scalar = not isinstance(groupId, (list, tuple, set, dict))
         cache_key = str(groupId) if is_scalar else None
         if is_scalar and not _FETCH_CACHE_DISABLED:
-            cache = getattr(self, "_fetch_group_cache", None)
-            if cache is None:
-                cache = self._fetch_group_cache = OrderedDict()
-            hit = cache.get(cache_key)
-            if hit and hit[1] > time.time():
-                cache.move_to_end(cache_key)
-                return hit[0]
+            with _FETCH_CACHE_LOCK:
+                cache = getattr(self, "_fetch_group_cache", None)
+                if cache is None:
+                    cache = self._fetch_group_cache = OrderedDict()
+                hit = cache.get(cache_key)
+                if hit and hit[1] > time.time():
+                    cache.move_to_end(cache_key)
+                    return hit[0]
         params = {
             "zpw_ver": 645,
             "zpw_type": self.apiLogintype
@@ -176,13 +181,14 @@ class FetchAPi:
                     results = {"error_code": 1337, "error_message": results}
             obj = Group.fromDict(results, None)
             if is_scalar and not _FETCH_CACHE_DISABLED and not (isinstance(results, dict) and results.get("error_code")):
-                cache = getattr(self, "_fetch_group_cache", None)
-                if cache is None:
-                    cache = self._fetch_group_cache = OrderedDict()
-                cache[cache_key] = (obj, time.time() + _GROUP_FETCH_TTL)
-                cache.move_to_end(cache_key)
-                while len(cache) > _GROUP_FETCH_MAX:
-                    cache.popitem(last=False)
+                with _FETCH_CACHE_LOCK:
+                    cache = getattr(self, "_fetch_group_cache", None)
+                    if cache is None:
+                        cache = self._fetch_group_cache = OrderedDict()
+                    cache[cache_key] = (obj, time.time() + _GROUP_FETCH_TTL)
+                    cache.move_to_end(cache_key)
+                    while len(cache) > _GROUP_FETCH_MAX:
+                        cache.popitem(last=False)
             return obj
         error_code = data.get("error_code")
         error_message = data.get("error_message") or data.get("data")

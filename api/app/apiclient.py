@@ -29,7 +29,7 @@ import queue
 import aiofiles
 import time
 _LOW_MEM = bool(os.environ.get("RENDER") or os.environ.get("LOW_MEM_MODE") == "1")
-pool = ThreadPoolExecutor(max_workers=max(2, int(os.environ.get("BOT_POOL_WORKERS", "6" if _LOW_MEM else "12"))))
+pool = ThreadPoolExecutor(max_workers=max(2, int(os.environ.get("BOT_POOL_WORKERS", "8" if _LOW_MEM else "12"))))
 logger = Logging(theme="catppuccin-mocha", log_text_color="black")
 ApisMethod = (AttachmentsAPi, utilsApi,
                FetchAPi, GetAPi, AccAPi, GroupAPi,
@@ -47,8 +47,10 @@ class ZaloAPI(*ApisMethod):
         self._upload_callbacks_async = {}
         self._ping_failures = 0
         self._last_ws_open = 0.0
+        self._last_rx_ts = 0.0
         self.ping_interval = None
-        self.bools = ThreadPoolExecutor(max_workers=max(2, int(os.environ.get("BOT_MSG_WORKERS", "6" if _LOW_MEM else "12"))))
+        self.bools = ThreadPoolExecutor(max_workers=max(2, int(os.environ.get("BOT_MSG_WORKERS", "10" if _LOW_MEM else "12"))))
+        self._cmd_pool = ThreadPoolExecutor(max_workers=max(4, int(os.environ.get("BOT_CMD_WORKERS", "8"))))
         if auto_login:
             if (
                 not session_cookies
@@ -317,6 +319,11 @@ class ZaloAPI(*ApisMethod):
                 self.bools.shutdown(wait=False)
             except Exception:
                 pass
+            try:
+                if getattr(self, "_cmd_pool", None):
+                    self._cmd_pool.shutdown(wait=False)
+            except Exception:
+                pass
             logger.info("WebSocket connection has been closed manually.")
         else:
             logger.warning("WebSocket is not running or already closed.")
@@ -348,7 +355,9 @@ class ZaloAPI(*ApisMethod):
             self.listening = True
             self._should_reconnect = True
             self._ping_failures = 0
-            self._last_ws_open = time.time()
+            now_ts = time.time()
+            self._last_ws_open = now_ts
+            self._last_rx_ts = now_ts
             self.onListening()
             if getattr(self, "ping_interval", None) is None:
                 self.ws_ping_scheduler()
@@ -368,9 +377,20 @@ class ZaloAPI(*ApisMethod):
                 pid = os.getpid()
                 os.kill(pid, signal.SIGTERM)
             self.onErrorCallBack(error)
+        def _pick_pool(msg_content):
+            cmd_pool = getattr(self, "_cmd_pool", None)
+            if cmd_pool is not None and isinstance(msg_content, str):
+                s = msg_content.lstrip()
+                if s:
+                    pfx = getattr(self, "prefix", "") or ""
+                    if (pfx and s.startswith(pfx)) or s.lower().strip() == "prefix":
+                        return cmd_pool
+            return self.bools
         def on_message(ws, data):
             if not isinstance(data, bytes):
                 return
+            # Any binary frame (including Zalo native eventId pong) proves the socket is alive.
+            self._last_rx_ts = time.time()
             try:
                 encodedHeader = data[:4]
                 version, cmd, subCmd = utilzone.getHeader(encodedHeader)
@@ -405,7 +425,7 @@ class ZaloAPI(*ApisMethod):
                     for message in userMsgs:
                         msgObj = MessageObject.fromDict(message, None)
                         [
-                            self.bools.submit(self.onMessage, msgObj.msgId, str(int(msgObj.uidFrom) or self.uid), msgObj.content, msgObj, str(int(msgObj.uidFrom) or msgObj.idTo), ThreadType.USER)
+                            _pick_pool(msgObj.content).submit(self.onMessage, msgObj.msgId, str(int(msgObj.uidFrom) or self.uid), msgObj.content, msgObj, str(int(msgObj.uidFrom) or msgObj.idTo), ThreadType.USER)
                             if self.thread else
                             self.onMessage(msgObj.msgId, str(int(msgObj.uidFrom) or self.uid), msgObj.content, msgObj, str(int(msgObj.uidFrom) or msgObj.idTo), ThreadType.USER)
                         ]
@@ -415,7 +435,7 @@ class ZaloAPI(*ApisMethod):
                         for message in groupMsgs:
                             msgObj = MessageObject.fromDict(message, None)
                             [
-                                self.bools.submit(self.onMessage, msgObj.msgId, str(int(msgObj.uidFrom) or self.uid), msgObj.content, msgObj, str(int(msgObj.idTo) or self.uid), ThreadType.GROUP)
+                                _pick_pool(msgObj.content).submit(self.onMessage, msgObj.msgId, str(int(msgObj.uidFrom) or self.uid), msgObj.content, msgObj, str(int(msgObj.idTo) or self.uid), ThreadType.GROUP)
                                 if self.thread else
                                 self.onMessage(msgObj.msgId, str(int(msgObj.uidFrom) or self.uid), msgObj.content, msgObj, str(int(msgObj.idTo) or self.uid), ThreadType.GROUP)
                             ]
@@ -501,16 +521,25 @@ class ZaloAPI(*ApisMethod):
         if not isinstance(reconnect, int):
             reconnect = 5
         self._should_reconnect = True
-        try:
-            ws.run_forever(ping_interval=30, ping_timeout=15)
-        except TypeError:
-            ws.run_forever()
+        # IMPORTANT: Do NOT pass RFC 6455 ping_timeout here. Zalo WS uses its own
+        # binary ping (cmd=2, subCmd=1) and does not reliably answer RFC 6455 PING
+        # frames, which caused forced disconnects every ~45s and dropped commands.
+        ws.run_forever()
     def ws_ping_scheduler(self):
         if not getattr(self, "_should_reconnect", True) or not getattr(self, "listening", False):
             return
         ws = getattr(self, "ws", None)
         sock_ok = False
         try:
+            last_rx = float(getattr(self, "_last_rx_ts", 0.0) or 0.0)
+            if last_rx > 0 and (time.time() - last_rx) > 140:
+                logger.warning(f"Zalo WS không nhận được frame nào trong {int(time.time() - last_rx)}s, đóng để tự kết nối lại.")
+                if ws is not None:
+                    try:
+                        ws.close()
+                    except Exception:
+                        pass
+                return
             sock = getattr(ws, "sock", None) if ws is not None else None
             sock_ok = ws is not None and sock is not None and getattr(sock, "connected", False)
             if not sock_ok:
@@ -549,7 +578,7 @@ class ZaloAPI(*ApisMethod):
                 if old_t is not None and old_t is not threading.current_thread():
                     old_t.cancel()
                 if getattr(self, "_should_reconnect", True) and getattr(self, "listening", False):
-                    t = threading.Timer(45, self.ws_ping_scheduler)
+                    t = threading.Timer(35, self.ws_ping_scheduler)
                     t.daemon = True
                     self.ping_interval = t
                     self.ping_interval.start()
@@ -590,8 +619,8 @@ class ZaloAPI(*ApisMethod):
                         self.onErrorCallBack(ref_err)
                         break
                     logger.warning(f"Refresh loginInfo thất bại: {ref_err}")
-            base_delay = max(reconnect, 5)
-            delay = max(dup_wait, base_delay if consecutive_fails == 0 else min(120, base_delay * (2 ** min(consecutive_fails - 1, 5))))
+            base_delay = max(min(reconnect, 3), 2)
+            delay = max(dup_wait, base_delay if consecutive_fails == 0 else min(60, base_delay * (2 ** min(consecutive_fails - 1, 5))))
             logger.info(f"Reconnecting in {delay} seconds...")
             for _ in range(int(delay)):
                 if not self._should_reconnect:

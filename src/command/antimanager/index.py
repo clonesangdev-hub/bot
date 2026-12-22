@@ -25,37 +25,52 @@ def _safe_call(fn, name, self, message, data, userId, threadId, type):
         import traceback
         logger.errorw(f"[handleListenAnti] {name} lỗi: {e}\n{traceback.format_exc()}")
         print(f"[ANTI LISTENER ERROR] {name}: {e}")
+_ANTI_DISPATCH = (
+    ("antiBot", antiBot, "antiBot"),
+    ("antiBotV2", antiBotV2Message, "antiBotV2Message"),
+    ("antiTag", antiTagMessage, "antiTagMessage"),
+    ("antiForward", antiForward, "antiForward"),
+    ("antiUrl", antiUrlMessage, "antiUrlMessage"),
+    ("antiSpam", antiSpamMessage, "antiSpamMessage"),
+    ("antiCard", antiCard, "antiCard"),
+    ("antiBadWord", antiBadWord, "antiBadWord"),
+    ("antiVoice", antiVoice, "antiVoice"),
+    ("antiPhoto", antiPhotoMessage, "antiPhotoMessage"),
+    ("antiFile", antiFileMessage, "antiFileMessage"),
+    ("antiNude", antiNudeMessage, "antiNudeMessage"),
+    ("antiQR", antiQRMessage, "antiQRMessage"),
+)
 def handleListenAnti(self, message, data, userId, threadId, type):
-    settings = read_settings(self.uid)
-    if settings.get("botOff", {}).get(str(threadId)):
+    settings = read_settings(self.uid) or {}
+    tid_s = str(threadId)
+    if (settings.get("botOff") or {}).get(tid_s):
         return
     if is_whitelisted(self.uid, userId):
-        _safe_call(silentListener, "silentListener", self, message, data, userId, threadId, type)
-        _safe_call(varListener, "varListener", self, message, data, userId, threadId, type)
+        if (settings.get("isSlientAll") or {}).get(tid_s) or ((settings.get("silent") or {}).get("group") or {}).get(tid_s):
+            _safe_call(silentListener, "silentListener", self, message, data, userId, threadId, type)
+        if ((settings.get("var") or {}).get("group") or {}).get(tid_s):
+            _safe_call(varListener, "varListener", self, message, data, userId, threadId, type)
         return
-    before_v = 0
-    try:
-        before_v = get_daily_violation_count(self.uid, threadId, userId)
-    except Exception:
+    enabled = [
+        (fn, name)
+        for key, fn, name in _ANTI_DISPATCH
+        if (settings.get(key) and (tid_s in settings.get(key) or threadId in settings.get(key)))
+    ]
+    if enabled:
         before_v = 0
-    _safe_call(antiBot, "antiBot", self, message, data, userId, threadId, type)
-    _safe_call(antiBotV2Message, "antiBotV2Message", self, message, data, userId, threadId, type)
-    _safe_call(antiTagMessage, "antiTagMessage", self, message, data, userId, threadId, type)
-    _safe_call(antiForward, "antiForward", self, message, data, userId, threadId, type)
-    _safe_call(antiUrlMessage, "antiUrlMessage", self, message, data, userId, threadId, type)
-    _safe_call(antiSpamMessage, "antiSpamMessage", self, message, data, userId, threadId, type)
-    _safe_call(antiCard, "antiCard", self, message, data, userId, threadId, type)
-    _safe_call(antiBadWord, "antiBadWord", self, message, data, userId, threadId, type)
-    _safe_call(antiVoice, "antiVoice", self, message, data, userId, threadId, type)
-    _safe_call(antiPhotoMessage, "antiPhotoMessage", self, message, data, userId, threadId, type)
-    _safe_call(antiFileMessage, "antiFileMessage", self, message, data, userId, threadId, type)
-    _safe_call(antiNudeMessage, "antiNudeMessage", self, message, data, userId, threadId, type)
-    _safe_call(antiQRMessage, "antiQRMessage", self, message, data, userId, threadId, type)
-    try:
-        after_v = get_daily_violation_count(self.uid, threadId, userId)
-        if after_v > before_v:
-            enforce_daily_violation(self, threadId, userId, type, before_v, after_v)
-    except Exception as e:
-        logger.errorw(f"[handleListenAnti] enforce_daily_violation lỗi: {e}")
-    _safe_call(silentListener, "silentListener", self, message, data, userId, threadId, type)
-    _safe_call(varListener, "varListener", self, message, data, userId, threadId, type)
+        try:
+            before_v = get_daily_violation_count(self.uid, threadId, userId)
+        except Exception:
+            before_v = 0
+        for fn, name in enabled:
+            _safe_call(fn, name, self, message, data, userId, threadId, type)
+        try:
+            after_v = get_daily_violation_count(self.uid, threadId, userId)
+            if after_v > before_v:
+                enforce_daily_violation(self, threadId, userId, type, before_v, after_v)
+        except Exception as e:
+            logger.errorw(f"[handleListenAnti] enforce_daily_violation lỗi: {e}")
+    if (settings.get("isSlientAll") or {}).get(tid_s) or ((settings.get("silent") or {}).get("group") or {}).get(tid_s):
+        _safe_call(silentListener, "silentListener", self, message, data, userId, threadId, type)
+    if ((settings.get("var") or {}).get("group") or {}).get(tid_s):
+        _safe_call(varListener, "varListener", self, message, data, userId, threadId, type)

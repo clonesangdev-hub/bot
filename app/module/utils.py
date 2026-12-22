@@ -144,7 +144,7 @@ class Listen:
             _lazy_imports()
         for fn in (
             MenuReply, HelpReply, SoundcloudReply, ZingReply, NctReply, AudiomackReply, MemeReply,
-            DownloadAutoLink, CaroReply, TikTokReply, CapCutReply, ModReply,
+            CaroReply, TikTokReply, CapCutReply, ModReply,
             AltpReply, AutoJoinReply,
         ):
             if fn is None:

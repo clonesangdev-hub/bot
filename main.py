@@ -208,6 +208,7 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
         self.msgUser:      dict[str, str]  = {}
         self._botMessages: dict[str, dict] = {}
         self.clicc                         = _OrderedDict()
+        self._clicc_lock                   = _threading.Lock()
         self.commands = loader(self, "src/command")
         initAdmin(self)
         doneRestart(self)
@@ -276,7 +277,36 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
                     pass
                 return
             message, msg = self._normalize_message(message, msgType, data)
-            _emit_ws("msg", "in", msgType or "webchat", self.uid, userId, threadId, self._is_group(type), msg)
+            is_grp = self._is_group(type)
+            if is_grp:
+                try:
+                    settings = read_settings(self.uid) or {}
+                except Exception:
+                    settings = {}
+                tid_s = str(threadId)
+                bot_is_on = bool((settings.get("botOn") or {}).get(tid_s))
+                if not bot_is_on:
+                    is_high_admin = False
+                    try:
+                        is_high_admin = self.permissionLevel(str(userId), threadId) >= PermissionLevel.HIGH_ADMIN.value
+                    except Exception:
+                        is_high_admin = False
+                    has_feat = self._group_has_active_feature(settings, tid_s, threadId)
+                    if not is_high_admin and not has_feat:
+                        try:
+                            from app.ws import ws_hub
+                            if getattr(ws_hub, "_clients", None):
+                                _emit_ws("msg", "in", msgType or "webchat", self.uid, userId, threadId, True, msg)
+                        except Exception:
+                            pass
+                        return
+                    _emit_ws("msg", "in", msgType or "webchat", self.uid, userId, threadId, True, msg)
+                    if has_feat:
+                        self._handle_no_auth(message, data, userId, threadId, type)
+                    if is_high_admin:
+                        self._handle_authed(message, msg, data, userId, threadId, type)
+                    return
+            _emit_ws("msg", "in", msgType or "webchat", self.uid, userId, threadId, is_grp, msg)
             try:
                 from src.command.chat_bot.e import add_message
                 if msg and msgType in ("chat.webchat", "webchat", "") and str(userId) != str(self.uid):
@@ -286,7 +316,7 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
             if handle_text_undo(self, message, data, userId, threadId, type):
                 return
             self._record_chat(userId, threadId, type)
-            if not self._is_group(type) and self._private_chat_off():
+            if not is_grp and self._private_chat_off():
                 is_bot_admin = self.checkPermission(str(userId), threadId, PermissionLevel.BOT_ADMIN.value)
                 if not (is_bot_admin and self._is_scr_on_cmd(msg)):
                     return
@@ -333,17 +363,44 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
             )
         except Exception:
             pass
+    _GROUP_FEATURE_KEYS = (
+        "dlAuto", "antiBot", "antiBotV2", "antiTag", "antiForward",
+        "antiUrl", "antiSpam", "antiCard", "antiBadWord", "antiVoice",
+        "antiPhoto", "antiFile", "antiNude", "antiQR", "antiAdd", "antiSetup",
+    )
+    def _group_has_active_feature(self, settings: dict, tid_s: str, threadId) -> bool:
+        if not settings:
+            return False
+        for k in self._GROUP_FEATURE_KEYS:
+            val = settings.get(k)
+            if val and (tid_s in val or threadId in val):
+                return True
+        if (settings.get("testMode") or {}).get(tid_s):
+            return True
+        if (settings.get("isSlientAll") or {}).get(tid_s):
+            return True
+        if ((settings.get("silent") or {}).get("group") or {}).get(tid_s):
+            return True
+        if ((settings.get("var") or {}).get("group") or {}).get(tid_s):
+            return True
+        if settings.get("dontCare"):
+            return True
+        return False
     def _dedup(self, data, msgType: str = "") -> bool:
         cliId = getattr(data, "cliMsgId", None)
         if cliId is None:
             return True
         key = (cliId, msgType)
-        if key in self.clicc:
-            return False
-        self.clicc[key] = True
-        max_clicc = 1000 if _LOW_MEM else 3000
-        while len(self.clicc) > max_clicc:
-            self.clicc.popitem(last=False)
+        lock = getattr(self, "_clicc_lock", None)
+        if lock is None:
+            lock = self._clicc_lock = _threading.Lock()
+        with lock:
+            if key in self.clicc:
+                return False
+            self.clicc[key] = True
+            max_clicc = 1000 if _LOW_MEM else 3000
+            while len(self.clicc) > max_clicc:
+                self.clicc.popitem(last=False)
         return True
     def _is_ignored(self, msgType: str) -> bool:
         return msgType in ("chat.delete", "chat.revoke")
@@ -399,7 +456,8 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
     def _handle_authed(self, message, msg, data, userId, threadId, type):
         if is_bot_blocked(self, userId):
             return
-        self.loadcommands(message, data, userId, threadId, type)
+        if self.loadcommands(message, data, userId, threadId, type):
+            return
         self.listenReply(message, data, userId, threadId, type)
         self._handle_prefix_query(msg, data, threadId, type, userId)
     def _handle_prefix_query(self, msg, data, threadId, type, userId):

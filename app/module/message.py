@@ -30,16 +30,8 @@ class MessageHelper:
         except Exception:
             pass
         try:
-            import importlib.util as _ilu
-            import os as _os
-            _mod = None
-            for _rel in ("src/command/chat_bot/style.py",):
-                if _os.path.isfile(_rel):
-                    _spec = _ilu.spec_from_file_location("style", _os.path.abspath(_rel))
-                    if _spec and _spec.loader:
-                        _mod = _ilu.module_from_spec(_spec)
-                        _spec.loader.exec_module(_mod)
-                        break
+            from app.module.commandLoader import _import_style_safe
+            _mod = _import_style_safe()
             if _mod is not None and title_key:
                 _info = _mod.get_title_style(self.uid, title_key)
                 display_title = _info.get("text") or title
