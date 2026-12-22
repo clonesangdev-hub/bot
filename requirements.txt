@@ -4,6 +4,7 @@ aiohttp
 aiofiles
 requests
 requests-oauthlib
+curl_cffi
 httpx
 urllib3
 websocket-client

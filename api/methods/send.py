@@ -1377,7 +1377,7 @@ class SendAPi:
             raise ZaloUserError(f"{gifPath} not found")
         files = [("chunkContent", open(gifPath, "rb"))]
         gifSize = len(open(gifPath, "rb").read())
-        gifName = gifName if gifName else gifPath if "/" not in gifPath else gifPath.rstrip("/")[1]
+        gifName = gifName if gifName else os.path.basename(gifPath)
         fileChecksum = hashlib.md5(open(gifPath, "rb").read()).hexdigest()
         params = {
             "zpw_ver": 645,

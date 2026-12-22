@@ -25,9 +25,32 @@ if _shutil.which("ffmpeg") is None:
         _ff_exe = _iio_ff.get_ffmpeg_exe()
         if _ff_exe and _os.path.isfile(_ff_exe):
             _os.environ.setdefault("FFMPEG_PATH", _ff_exe)
-            _ff_dir = _os.path.dirname(_ff_exe)
-            if _ff_dir not in _os.environ.get("PATH", ""):
-                _os.environ["PATH"] = _ff_dir + _os.pathsep + _os.environ.get("PATH", "")
+            _os.environ.setdefault("FFMPEG_BINARY", _ff_exe)
+            _shim_dir = _os.path.abspath("data/assets/cache/bin")
+            _os.makedirs(_shim_dir, exist_ok=True)
+            _shim_name = "ffmpeg.exe" if _os.name == "nt" else "ffmpeg"
+            _shim_path = _os.path.join(_shim_dir, _shim_name)
+            if not _os.path.exists(_shim_path):
+                try:
+                    _os.symlink(_ff_exe, _shim_path)
+                except OSError:
+                    try:
+                        _os.link(_ff_exe, _shim_path)
+                    except OSError:
+                        _shutil.copy2(_ff_exe, _shim_path)
+                try:
+                    _os.chmod(_shim_path, 0o755)
+                except OSError:
+                    pass
+            _cur_path = _os.environ.get("PATH", "")
+            if _shim_dir not in _cur_path.split(_os.pathsep):
+                _os.environ["PATH"] = _shim_dir + _os.pathsep + _cur_path
+            try:
+                from pydub import AudioSegment as _AS
+                _AS.converter = _ff_exe
+                _AS.ffmpeg = _ff_exe
+            except Exception:
+                pass
     except Exception:
         pass
 try:

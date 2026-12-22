@@ -16,7 +16,7 @@ class AttachmentsAPi:
         MAX_RETRIES = 5
         BACKOFF_BASE = 3.0
         fileSize = os.path.getsize(filePath)
-        fileName = filePath if "/" not in filePath else filePath.rstrip("/")[1]
+        fileName = os.path.basename(filePath)
         last_result = None
         for attempt in range(MAX_RETRIES + 1):
             params = {
