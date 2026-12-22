@@ -201,23 +201,24 @@ def load_full_bot_config(uid: str) -> dict:
     path = f'data/config/bot/Data-{uid}.json'
     return load_json(path, {'command': [], 'offThreads': []})
 def write_command_config(uid: str, commands: dict):
-    path = f'data/config/bot/Data-{uid}.json'
-    ensure_dir(os.path.dirname(path))
-    data = load_json(path, {'command': []})
-    by_name = {c['name']: c for c in data['command']}
-    for name, deps in commands.items():
-        if name in by_name:
-            entry = by_name[name]
-            entry['alias'] = list(deps.get('alias', []))
-            entry['permission'] = deps.get('permission', entry.get('permission', PermissionLevel.USER.value))
-            entry['description'] = deps.get('description', entry.get('description', ''))
-            entry['cooldown'] = deps.get('cooldown', entry.get('cooldown', 0))
-        else:
-            entry = {'name': name, 'permission': deps.get('permission', PermissionLevel.USER.value), 'description': deps.get('description', ''), 'alias': list(deps.get('alias', [])), 'cooldown': deps.get('cooldown', 0), 'status': deps.get('status', True)}
-            data['command'].append(entry)
-            by_name[name] = entry
-    data['command'] = [c for c in data['command'] if c['name'] in commands]
-    save_json(path, data)
+    def _mut(data: dict) -> dict:
+        if not isinstance(data.get('command'), list):
+            data['command'] = []
+        by_name = {c['name']: c for c in data['command'] if isinstance(c, dict) and 'name' in c}
+        for name, deps in commands.items():
+            if name in by_name:
+                entry = by_name[name]
+                entry['alias'] = list(deps.get('alias', []))
+                entry['permission'] = deps.get('permission', entry.get('permission', PermissionLevel.USER.value))
+                entry['description'] = deps.get('description', entry.get('description', ''))
+                entry['cooldown'] = deps.get('cooldown', entry.get('cooldown', 0))
+            else:
+                entry = {'name': name, 'permission': deps.get('permission', PermissionLevel.USER.value), 'description': deps.get('description', ''), 'alias': list(deps.get('alias', [])), 'cooldown': deps.get('cooldown', 0), 'status': deps.get('status', True)}
+                data['command'].append(entry)
+                by_name[name] = entry
+        data['command'] = [c for c in data['command'] if isinstance(c, dict) and c.get('name') in commands]
+        return data
+    update_settings(uid, _mut)
 def removeMention(self, data) -> str:
     try:
         content = data.get('content', '')

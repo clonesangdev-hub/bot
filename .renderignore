@@ -12,7 +12,9 @@ assets_cache/
 assets/log/
 data/assets/cache/
 data/cache/
-modules/cache/
+modules/cache/*
+!modules/cache/font/
+!modules/cache/font/*.ttf
 modules/scold/ho.txt
 data/config/login.json
 data/config/ws_store.json

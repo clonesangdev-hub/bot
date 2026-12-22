@@ -25,22 +25,39 @@ def invalidate_settings_cache(uid=None):
             _SETTINGS_CACHE.pop(str(uid), None)
 
 
+def _cache_put(key, path, data):
+    try:
+        st = os.stat(path)
+        _SETTINGS_CACHE[key] = (st.st_mtime_ns, st.st_size, data)
+        _SETTINGS_CACHE.move_to_end(key)
+        while len(_SETTINGS_CACHE) > _MAX_SETTINGS_CACHE:
+            _SETTINGS_CACHE.popitem(last=False)
+    except OSError:
+        _SETTINGS_CACHE.pop(key, None)
+
+
 def read_settings(uid):
     key = str(uid)
     data_file_path = f"data/config/bot/{sf}-{key}.json"
     with file_lock:
+        try:
+            st = os.stat(data_file_path)
+        except FileNotFoundError:
+            _SETTINGS_CACHE.pop(key, None)
+            return {}
         cached = _SETTINGS_CACHE.get(key)
-        if cached is not None:
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
             _SETTINGS_CACHE.move_to_end(key)
-            return cached
+            return cached[2]
         try:
             with open(data_file_path, 'r', encoding='utf-8') as file:
                 data = json.load(file)
                 if not isinstance(data, dict):
                     data = {}
         except (FileNotFoundError, json.JSONDecodeError):
-            data = {}
-        _SETTINGS_CACHE[key] = data
+            _SETTINGS_CACHE.pop(key, None)
+            return {}
+        _SETTINGS_CACHE[key] = (st.st_mtime_ns, st.st_size, data)
         _SETTINGS_CACHE.move_to_end(key)
         while len(_SETTINGS_CACHE) > _MAX_SETTINGS_CACHE:
             _SETTINGS_CACHE.popitem(last=False)
@@ -65,10 +82,9 @@ def write_settings(uid, settings):
                 pass
             raise
         if isinstance(settings, dict):
-            _SETTINGS_CACHE[key] = settings
-            _SETTINGS_CACHE.move_to_end(key)
-            while len(_SETTINGS_CACHE) > _MAX_SETTINGS_CACHE:
-                _SETTINGS_CACHE.popitem(last=False)
+            _cache_put(key, data_file_path, settings)
+        else:
+            _SETTINGS_CACHE.pop(key, None)
 
 
 def update_settings(uid, mutator_fn):
@@ -97,10 +113,9 @@ def update_settings(uid, mutator_fn):
                 pass
             raise
         if isinstance(settings, dict):
-            _SETTINGS_CACHE[key] = settings
-            _SETTINGS_CACHE.move_to_end(key)
-            while len(_SETTINGS_CACHE) > _MAX_SETTINGS_CACHE:
-                _SETTINGS_CACHE.popitem(last=False)
+            _cache_put(key, data_file_path, settings)
+        else:
+            _SETTINGS_CACHE.pop(key, None)
         return settings
 
 
@@ -131,6 +146,12 @@ def save_json(path, data):
             except Exception:
                 pass
             raise
+        base = os.path.basename(path)
+        prefix = f"{sf}-"
+        if base.startswith(prefix) and base.endswith(".json"):
+            uid = base[len(prefix):-5]
+            if uid:
+                _SETTINGS_CACHE.pop(uid, None)
 
 
 def ensure_dir(path: str):

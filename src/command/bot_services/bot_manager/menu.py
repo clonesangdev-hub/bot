@@ -471,6 +471,10 @@ def menuCommand(self, message, data, userId, threadId, type):
         args     = msg_text.split()
         sub      = args[1].lower() if len(args) > 1 else ""
         config     = load_command_config(self.uid)
+        if not config and getattr(self, "commands", None):
+            from app.module.commandLoader import write_command_config
+            write_command_config(self.uid, self.commands)
+            config = load_command_config(self.uid)
         user_level = self.permissionLevel(userId, threadId)
         items      = _build_cmd_list(config)
         total_page = math.ceil(len(items) / MAX_PER_PAGE) or 1

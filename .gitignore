@@ -15,7 +15,9 @@ assets/log/
 data/assets/cache/
 data/assets/global_bg.jpg
 data/cache/
-modules/cache/
+modules/cache/*
+!modules/cache/font/
+!modules/cache/font/*.ttf
 modules/scold/ho.txt
 data/config/login.json
 data/config/ai-database.json
@@ -30,7 +32,7 @@ data/config/members_cache_*.json
 data/players/
 data/rai/
 data/tutien/
-data/zacl/
+data/zacl/players/
 data/taixiu/
 data/yoyo/
 data/cauca/
