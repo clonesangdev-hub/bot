@@ -17,6 +17,7 @@ from .store import ws_store
 from .ui import INDEX_HTML
 from . import auth as ws_auth
 from . import handlers as ws_handlers
+from . import docs as ws_docs
 
 _INDEX_ETAG = f'"{hashlib.md5(INDEX_HTML.encode("utf-8")).hexdigest()[:12]}"'
 _WS_MAX_MSG_SIZE = 8 * 1024 * 1024
@@ -161,8 +162,25 @@ def _get_allowed_zalo_methods() -> Set[str]:
 _DEFAULT_SUBS: Set[str] = {"qr", "status"}
 
 API_GROUPS: Dict[str, tuple] = {
-    "bot": ("bot.list", "bot.dashboard", "bot.start", "bot.stop", "bot.restart", "bot.update", "bot.delete", "bot.logout", "bot.manual_login", "bot.commands", "bot.command.toggle"),
-    "group": ("group.list", "group.settings.update", "group.anti.toggle_all", "group.events.toggle_all", "group.badwords.update", "group.sync", "group.members.list", "group.members.sync", "stats.reset"),
+    "bot": (
+        "bot.list", "bot.dashboard", "bot.start", "bot.stop", "bot.restart",
+        "bot.update", "bot.delete", "bot.logout", "bot.manual_login",
+        "bot.commands", "bot.command.toggle", "bot.commands.bulk",
+        "bot.command.maintenance", "bot.command.permission",
+    ),
+    "features": (
+        "features.get", "features.toggle", "bot.style.get", "bot.style.update",
+    ),
+    "group": (
+        "group.list", "group.bot.toggle", "group.dlauto.toggle",
+        "group.settings.update", "group.anti.toggle_all", "group.events.toggle_all",
+        "group.badwords.update", "group.sync", "group.members.list",
+        "group.members.sync", "group.chat.top", "stats.reset",
+    ),
+    "moderation": (
+        "group.mute.list", "group.mute.set", "group.acl.list", "group.acl.set",
+        "anti.threshold.get", "anti.threshold.set", "group.violations.list", "group.violations.clear",
+    ),
     "user": ("global.settings.update", "user.role.action"),
     "adv": ("adv.get", "adv.update", "adv.broadcast", "adv.groups.list", "adv.groups.update"),
     "bg": ("bg.get", "bg.set", "bg.reset"),
@@ -170,12 +188,13 @@ API_GROUPS: Dict[str, tuple] = {
     "zalo": ("zalo.send", "zalo.account", "zalo.call"),
     "data": ("data.list", "data.stats", "data.clear", "logs.get"),
     "session": ("session.export", "session.import"),
+    "system": ("system.health", "system.cache.clear", "system.turso.sync"),
 }
 
 _CORE_OPS: Set[str] = {
     "ping", "auth", "auth.login", "sub", "unsub", "status", "system.status",
     "qr.start", "qr.status", "qr.cancel",
-    "api.config.get", "api.config.update",
+    "api.config.get", "api.config.update", "api.docs",
 }
 
 _OP_TO_GROUP: Dict[str, str] = {
@@ -443,12 +462,41 @@ class WSGateway:
     async def _handle_options(self, request: web.Request) -> web.Response:
         return web.Response(status=204, headers=_cors_headers(request))
 
+    def _build_base_url(self, request: web.Request) -> str:
+        proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",", 1)[0].strip().lower()
+        host = (request.headers.get("X-Forwarded-Host") or request.host or f"127.0.0.1:{self._port}").split(",", 1)[0].strip()
+        return f"{proto}://{host}"
+
     def _build_ws_url(self, request: web.Request, token: str = "") -> str:
         proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",", 1)[0].strip().lower()
         host = (request.headers.get("X-Forwarded-Host") or request.host or f"127.0.0.1:{self._port}").split(",", 1)[0].strip()
         ws_scheme = "wss" if proto == "https" else "ws"
         # Never embed session tokens in URL query strings; authenticate via HttpOnly cookie or WS first-frame auth.
         return f"{ws_scheme}://{host}/ws"
+
+    async def _handle_api_docs(self, request: web.Request) -> web.Response:
+        self._last_inbound_ts = time.time()
+        self._maybe_capture_public_url(request)
+        headers = {**_cors_headers(request), "Cache-Control": "no-store"}
+        authed, _, _ = ws_auth.is_request_authed(request, ws_token=self._ws_token)
+        if not authed:
+            return web.Response(
+                status=401,
+                text=_dumps({"ok": False, "e": "unauthorized"}),
+                content_type="application/json",
+                headers=headers,
+            )
+        base_url = self._build_base_url(request)
+        ws_url = self._build_ws_url(request)
+        payload = ws_docs.build_api_docs(base_url, ws_url, API_GROUPS, _CORE_OPS)
+        resp = web.Response(
+            status=200,
+            text=_dumps({"ok": True, "d": payload}),
+            content_type="application/json",
+            headers=headers,
+        )
+        resp.enable_compression()
+        return resp
 
     async def _handle_auth_login(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
@@ -658,6 +706,8 @@ class WSGateway:
             "authed": bool(authed),
             "email": email,
             "ip": ws_auth.get_client_ip(request),
+            "req_base_url": self._build_base_url(request),
+            "req_ws_url": self._build_ws_url(request),
         }
 
         try:
@@ -758,6 +808,11 @@ class WSGateway:
             meta["email"] = admin_email
             asyncio.ensure_future(self._send_welcome(ws))
             return {"authed": True, "email": admin_email, "token": tok, "expires_in": ws_auth.SESSION_TTL_SECONDS}
+
+        if op == "api.docs":
+            base_url = str(meta.get("req_base_url") or self._detected_url or f"http://127.0.0.1:{self._port}")
+            ws_url = str(meta.get("req_ws_url") or (base_url.replace("https://", "wss://").replace("http://", "ws://") + "/ws"))
+            return ws_docs.build_api_docs(base_url, ws_url, API_GROUPS, _CORE_OPS)
 
         if op == "api.config.get":
             return {
@@ -1098,15 +1153,18 @@ class WSGateway:
                 return {"commands": [], "count": 0}
             settings = read_settings(uid)
             raw_cmds = settings.get("command", [])
+            maint_set = {str(x) for x in settings.get("maintenance", []) if x} if isinstance(settings.get("maintenance"), list) else set()
             cmds = []
             if isinstance(raw_cmds, list):
                 for cm in raw_cmds:
                     if isinstance(cm, dict):
+                        cname = cm.get("name")
                         cmds.append({
-                            "name": cm.get("name"),
+                            "name": cname,
                             "status": bool(cm.get("status", True)),
                             "permission": cm.get("permission", 0),
                             "alias": cm.get("alias", []),
+                            "maintenance": str(cname) in maint_set,
                         })
             elif isinstance(raw_cmds, dict):
                 for name, cm in raw_cmds.items():
@@ -1116,8 +1174,101 @@ class WSGateway:
                             "status": bool(cm.get("status", True)),
                             "permission": cm.get("permission", 0),
                             "alias": cm.get("alias", []),
+                            "maintenance": str(name) in maint_set,
                         })
             return {"commands": cmds, "count": len(cmds)}
+
+        if op == "bot.commands.bulk":
+            res = await loop.run_in_executor(None, ws_handlers.handle_bot_commands_bulk, self, d)
+            ws_store.record(direction="ws", kind="cmd.bulk", text=f"n={res.get('updated')} st={res.get('status')}")
+            return res
+
+        if op == "bot.command.maintenance":
+            res = await loop.run_in_executor(None, ws_handlers.handle_bot_command_maintenance, self, d)
+            ws_store.record(direction="ws", kind="cmd.maint", text=f"en={res.get('enabled')} n={len(res.get('updated', []))}")
+            return res
+
+        if op == "bot.command.permission":
+            res = await loop.run_in_executor(None, ws_handlers.handle_bot_command_permission, self, d)
+            ws_store.record(direction="ws", kind="cmd.perm", text=f"{res.get('name')}={res.get('permission')}")
+            return res
+
+        if op == "features.get":
+            return await loop.run_in_executor(None, ws_handlers.handle_features_get, self, d)
+
+        if op == "features.toggle":
+            res = await loop.run_in_executor(None, ws_handlers.handle_features_toggle, self, d)
+            item = ws_store.record(direction="ws", kind="feature.toggle", text=f"{d.get('feature')}={d.get('enabled', d.get('value'))}")
+            self.publish("event", item)
+            return res
+
+        if op == "bot.style.get":
+            return await loop.run_in_executor(None, ws_handlers.handle_bot_style_get, self, d)
+
+        if op == "bot.style.update":
+            res = await loop.run_in_executor(None, ws_handlers.handle_bot_style_update, self, d)
+            ws_store.record(direction="ws", kind="style.update")
+            return res
+
+        if op == "group.bot.toggle":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_bot_toggle, self, d)
+            item = ws_store.record(direction="ws", kind="group.bot", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"en={res.get('enabled')}")
+            self.publish("event", item)
+            return res
+
+        if op == "group.dlauto.toggle":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_dlauto_toggle, self, d)
+            ws_store.record(direction="ws", kind="group.dlauto", thread_id=str(d.get("groupId") or ""), text=f"en={res.get('enabled')}")
+            return res
+
+        if op == "group.mute.list":
+            return await loop.run_in_executor(None, ws_handlers.handle_group_mute_list, self, d)
+
+        if op == "group.mute.set":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_mute_set, self, d)
+            item = ws_store.record(direction="ws", kind=f"mute.{d.get('action','')}"[:24], thread_id=str(d.get("groupId") or ""), user_id=str(d.get("uid") or ""))
+            self.publish("event", item)
+            return res
+
+        if op == "group.acl.list":
+            return await loop.run_in_executor(None, ws_handlers.handle_group_acl_list, self, d)
+
+        if op == "group.acl.set":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_acl_set, self, d)
+            ws_store.record(direction="ws", kind=f"acl.{d.get('action','')}"[:24], user_id=str(d.get("uid") or ""))
+            return res
+
+        if op == "anti.threshold.get":
+            return await loop.run_in_executor(None, ws_handlers.handle_anti_threshold_get, self, d)
+
+        if op == "anti.threshold.set":
+            res = await loop.run_in_executor(None, ws_handlers.handle_anti_threshold_set, self, d)
+            ws_store.record(direction="ws", kind="anti.threshold", text=f"{d.get('module') or 'default'}={d.get('threshold')}")
+            return res
+
+        if op == "group.violations.list":
+            return await loop.run_in_executor(None, ws_handlers.handle_group_violations_list, self, d)
+
+        if op == "group.violations.clear":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_violations_clear, self, d)
+            ws_store.record(direction="ws", kind="violations.clear", thread_id=str(d.get("groupId") or ("all" if d.get("all") else "")))
+            return res
+
+        if op == "group.chat.top":
+            return await loop.run_in_executor(None, ws_handlers.handle_group_chat_top, self, d)
+
+        if op == "system.health":
+            return await loop.run_in_executor(None, ws_handlers.handle_system_health, self, d)
+
+        if op == "system.cache.clear":
+            res = await loop.run_in_executor(None, ws_handlers.handle_system_cache_clear, self, d)
+            self.publish("status", self.build_status(), force=True)
+            return res
+
+        if op == "system.turso.sync":
+            res = await loop.run_in_executor(None, ws_handlers.handle_system_turso_sync, self, d)
+            self.publish("status", self.build_status(), force=True)
+            return res
 
         if op == "bot.command.toggle":
             from src.services.utils.jsonio import update_settings
@@ -1365,6 +1516,8 @@ class WSGateway:
         app.router.add_route("OPTIONS", "/api/ws/connect", self._handle_options)
         app.router.add_route("POST", "/ws/connect", self._handle_ws_connect)
         app.router.add_route("OPTIONS", "/ws/connect", self._handle_options)
+        app.router.add_route("GET", "/api/docs", self._handle_api_docs)
+        app.router.add_route("OPTIONS", "/api/docs", self._handle_options)
         app.router.add_get("/ws", self._handle_ws)
 
         self._runner = web.AppRunner(app, access_log=None)

@@ -21,10 +21,17 @@ EVENT_KEYS = (
 )
 
 ANTI_LIST_KEYS = (
-    "antiUrl", "antiSpam", "antiBot", "antiCard", "antiQR",
+    "antiUrl", "antiSpam", "antiBot", "antiBotV2", "antiCard", "antiQR",
     "antiForward", "antiTag", "antiPhoto", "antiVoice",
-    "antiFile", "antiNude", "antiSetup",
+    "antiFile", "antiNude", "antiSetup", "antiAdd",
 )
+
+ANTI_THRESHOLD_MODULES = (
+    "url", "nude", "badword", "card", "file",
+    "forward", "photo", "voice", "qr", "tag", "spam",
+)
+
+_GLOBAL_BOOL_FEATURES = ("privateChatOff", "ghostStatus", "undoMode", "autoAcceptFriend")
 
 _MAX_BG_BYTES = 5 * 1024 * 1024
 _MAX_BG_DIM = 1920
@@ -1385,3 +1392,620 @@ def handle_icon_settings_update(hub, d: dict) -> Dict[str, Any]:
         rep_react._save_config(cfg)
 
     return handle_icon_settings_get(hub, {"author_id": uid})
+
+
+# --- Extended Management, Feature-Toggle & System APIs ---
+
+def _extract_style_dict(settings: dict) -> Dict[str, Any]:
+    ts = settings.get("titleStyle") if isinstance(settings.get("titleStyle"), dict) else {}
+    return {
+        "titleFontSize": max(8, min(24, int(settings.get("titleFontSize", 12) or 12))),
+        "bodyFontSize": max(8, min(24, int(settings.get("bodyFontSize", 12) or 12))),
+        "bold_all": bool(ts.get("bold_all", False)),
+        "gc_all": bool(ts.get("gc_all", False)),
+        "gcv_all": bool(ts.get("gcv_all", False)),
+        "italic_all": bool(ts.get("italic_all", False)),
+        "mix_all": bool(ts.get("mix_all", False)),
+    }
+
+
+def _extract_thresholds_dict(settings: dict) -> Dict[str, Any]:
+    anti_cfg = settings.get("antiSettings") if isinstance(settings.get("antiSettings"), dict) else {}
+    default_th = max(1, min(50, int(anti_cfg.get("kickThreshold", 7) or 7)))
+    raw_per = anti_cfg.get("moduleThresholds") if isinstance(anti_cfg.get("moduleThresholds"), dict) else {}
+    per_mod = {m: max(1, min(50, int(raw_per.get(m, default_th) or default_th))) for m in ANTI_THRESHOLD_MODULES}
+    return {"kickThreshold": default_th, "moduleThresholds": per_mod}
+
+
+def handle_features_get(hub, d: dict) -> Dict[str, Any]:
+    from src.services.utils import rep_react
+    from .turso_store import turso_store
+    entry, uid = _resolve_bot_entry_and_uid(hub, d)
+    settings = read_settings(uid) if uid else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    raw_cmds = settings.get("command", [])
+    if isinstance(raw_cmds, list):
+        total_cmds = len(raw_cmds)
+        disabled_cmds = sum(1 for c in raw_cmds if isinstance(c, dict) and not c.get("status", True))
+    elif isinstance(raw_cmds, dict):
+        total_cmds = len(raw_cmds)
+        disabled_cmds = sum(1 for c in raw_cmds.values() if isinstance(c, dict) and not c.get("status", True))
+    else:
+        total_cmds = 0
+        disabled_cmds = 0
+    bot_on_map = settings.get("botOn") if isinstance(settings.get("botOn"), dict) else {}
+    dl_auto = [str(x) for x in settings.get("dlAuto", []) if x] if isinstance(settings.get("dlAuto"), list) else []
+    maint = [str(x) for x in settings.get("maintenance", []) if x] if isinstance(settings.get("maintenance"), list) else []
+    client = _resolve_client_for_uid(hub, uid)
+    prefix = (entry.get("prefix") if entry else None) or (getattr(client, "prefix", None) if client else None) or ","
+    return {
+        "author_id": uid,
+        "prefix": prefix,
+        "globalSettings": _build_global_settings_dict(settings),
+        "repReact": dict(rep_react.get_config() or {}),
+        "dlAuto": dl_auto,
+        "maintenance": maint,
+        "antiThresholds": _extract_thresholds_dict(settings),
+        "style": _extract_style_dict(settings),
+        "activeGroupsCount": sum(1 for v in bot_on_map.values() if v),
+        "totalCommands": total_cmds,
+        "disabledCommandsCount": disabled_cmds,
+        "turso": turso_store.status(),
+        "keepalive": dict(getattr(hub, "_ka_state", {}) or {}),
+    }
+
+
+def handle_features_toggle(hub, d: dict) -> Dict[str, Any]:
+    feature = str(d.get("feature") or "").strip()
+    if not feature:
+        raise ValueError("Thiếu tên feature")
+    enabled = d.get("enabled")
+    value = d.get("value")
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID (hãy đăng nhập QR hoặc truyền author_id)")
+
+    if feature in _GLOBAL_BOOL_FEATURES:
+        if not isinstance(enabled, bool):
+            raise ValueError(f"feature {feature} yêu cầu enabled (bool)")
+        handle_global_settings_update(hub, {"author_id": uid, feature: enabled, "compact": True})
+        return {"feature": feature, "enabled": enabled, "scope": "global"}
+
+    if feature == "cmdAutoReact":
+        if not isinstance(enabled, bool):
+            raise ValueError("feature cmdAutoReact yêu cầu enabled (bool)")
+        res = handle_icon_settings_update(hub, {"author_id": uid, "cmdAutoReact": enabled})
+        return {"feature": feature, "enabled": bool(res.get("cmdAutoReact")), "scope": "global"}
+
+    if feature == "repReact":
+        if not isinstance(enabled, bool):
+            raise ValueError("feature repReact yêu cầu enabled (bool)")
+        res = handle_icon_settings_update(hub, {"author_id": uid, "enabled": enabled})
+        return {"feature": feature, "enabled": bool((res.get("repReact") or {}).get("enabled")), "scope": "global"}
+
+    if feature == "cmdReactIcon":
+        icon_val = str(value if value is not None else (d.get("cmdReactIcon") or "")).strip()[:32]
+        if not icon_val:
+            raise ValueError("Thiếu value cho cmdReactIcon")
+        res = handle_icon_settings_update(hub, {"author_id": uid, "cmdReactIcon": icon_val})
+        return {"feature": feature, "value": res.get("cmdReactIcon"), "scope": "global"}
+
+    if feature == "prefix":
+        pfx = str(value if value is not None else (d.get("prefix") or "")).strip()[:5]
+        if not pfx:
+            raise ValueError("Thiếu value cho prefix")
+        res = handle_global_settings_update(hub, {"author_id": uid, "prefix": pfx, "compact": True})
+        return {"feature": feature, "value": res.get("prefix"), "scope": "global"}
+
+    if not isinstance(enabled, bool):
+        raise ValueError(f"feature {feature} yêu cầu enabled (bool)")
+
+    gid = str(d.get("groupId") or "").strip()
+    scope_all = bool(d.get("scopeAll", False))
+
+    if feature == "botOn":
+        return handle_group_bot_toggle(hub, {"author_id": uid, "groupId": gid, "scopeAll": scope_all, "enabled": enabled})
+    if feature == "dlAuto":
+        return handle_group_dlauto_toggle(hub, {"author_id": uid, "groupId": gid, "scopeAll": scope_all, "enabled": enabled})
+    if feature == "isSlientAll":
+        if not gid:
+            raise ValueError("Thiếu groupId cho isSlientAll")
+        return handle_group_mute_set(hub, {"author_id": uid, "groupId": gid, "action": "mute_all" if enabled else "unmute_all"})
+    if feature in ANTI_LIST_KEYS or feature in ("antiBadWord", "testMode"):
+        return handle_group_settings_update(hub, {
+            "author_id": uid,
+            "groupId": gid,
+            "scopeAll": scope_all,
+            "anti": {feature: enabled},
+            "compact": True,
+        })
+    if feature in EVENT_KEYS:
+        return handle_group_settings_update(hub, {
+            "author_id": uid,
+            "groupId": gid,
+            "scopeAll": scope_all,
+            "events": {feature: enabled},
+            "compact": True,
+        })
+
+    raise ValueError(f"Feature không được hỗ trợ: {feature}")
+
+
+def handle_bot_style_get(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    settings = read_settings(uid) if uid else {}
+    return {"author_id": uid, "style": _extract_style_dict(settings if isinstance(settings, dict) else {})}
+
+
+def handle_bot_style_update(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+
+    def _mut(settings: dict) -> dict:
+        if d.get("titleFontSize") is not None:
+            settings["titleFontSize"] = max(8, min(24, int(d["titleFontSize"])))
+        if d.get("bodyFontSize") is not None:
+            settings["bodyFontSize"] = max(8, min(24, int(d["bodyFontSize"])))
+        ts = settings.get("titleStyle") if isinstance(settings.get("titleStyle"), dict) else {}
+        for fk in ("bold_all", "gc_all", "gcv_all", "italic_all", "mix_all"):
+            if isinstance(d.get(fk), bool):
+                ts[fk] = d[fk]
+        settings["titleStyle"] = ts
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    return {"author_id": uid, "style": _extract_style_dict(new_settings)}
+
+
+def handle_bot_commands_bulk(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    status = bool(d.get("status", True))
+    apply_all = bool(d.get("all", False))
+    raw_names = d.get("names") or []
+    target_set = {str(x).strip() for x in raw_names if str(x).strip()}
+    if not apply_all and not target_set:
+        raise ValueError("Thiếu names hoặc all=true")
+    changed = {"count": 0}
+
+    def _mut(settings: dict) -> dict:
+        cmds = settings.get("command")
+        if isinstance(cmds, list):
+            for cm in cmds:
+                if isinstance(cm, dict) and (apply_all or str(cm.get("name") or "") in target_set):
+                    cm["status"] = status
+                    changed["count"] += 1
+        elif isinstance(cmds, dict):
+            for name, cm in cmds.items():
+                if isinstance(cm, dict) and (apply_all or str(name) in target_set):
+                    cm["status"] = status
+                    changed["count"] += 1
+        return settings
+
+    update_settings(uid, _mut)
+    return {"updated": changed["count"], "status": status, "all": apply_all}
+
+
+def handle_bot_command_maintenance(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    enabled = bool(d.get("enabled", True))
+    names = []
+    if d.get("name"):
+        names.append(str(d["name"]).strip())
+    if isinstance(d.get("names"), list):
+        names.extend(str(x).strip() for x in d["names"] if str(x).strip())
+    names = list(dict.fromkeys(x for x in names if x))
+    if not names:
+        raise ValueError("Thiếu name hoặc names")
+
+    def _mut(settings: dict) -> dict:
+        cur = [str(x) for x in settings.get("maintenance", []) if x] if isinstance(settings.get("maintenance"), list) else []
+        s = set(cur)
+        for n in names:
+            if enabled:
+                s.add(n)
+            else:
+                s.discard(n)
+        settings["maintenance"] = sorted(s)
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    return {"maintenance": list(new_settings.get("maintenance", [])), "updated": names, "enabled": enabled}
+
+
+def handle_bot_command_permission(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    cmd_name = str(d.get("name") or "").strip()
+    if not cmd_name:
+        raise ValueError("Thiếu name")
+    perm = max(0, min(6, int(d.get("permission", 0))))
+    found = {"ok": False}
+
+    def _mut(settings: dict) -> dict:
+        cmds = settings.get("command")
+        if isinstance(cmds, list):
+            for cm in cmds:
+                if isinstance(cm, dict) and cm.get("name") == cmd_name:
+                    cm["permission"] = perm
+                    found["ok"] = True
+                    break
+        elif isinstance(cmds, dict) and cmd_name in cmds:
+            cmds[cmd_name]["permission"] = perm
+            found["ok"] = True
+        return settings
+
+    update_settings(uid, _mut)
+    if not found["ok"]:
+        raise ValueError("Command not found")
+    return {"name": cmd_name, "permission": perm}
+
+
+def _resolve_target_group_ids(hub, uid: str, d: dict) -> List[str]:
+    if d.get("scopeAll") is True:
+        dash = handle_bot_dashboard(hub, {"author_id": uid, "lite": True})
+        tids = [str(g["id"]) for g in dash.get("groups", []) if g.get("id")]
+        if not tids:
+            raise ValueError("Chưa có nhóm nào để áp dụng")
+        return tids
+    if isinstance(d.get("groupIds"), list) and d["groupIds"]:
+        tids = list(dict.fromkeys(str(x).strip() for x in d["groupIds"] if str(x).strip()))
+        if tids:
+            return tids
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    return [gid]
+
+
+def handle_group_bot_toggle(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    enabled = bool(d.get("enabled", True))
+    target_ids = _resolve_target_group_ids(hub, uid, d)
+
+    def _mut(settings: dict) -> dict:
+        bm = settings.get("botOn") if isinstance(settings.get("botOn"), dict) else {}
+        for gid in target_ids:
+            bm[gid] = enabled
+        settings["botOn"] = bm
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    return {
+        "groupIds": target_ids,
+        "enabled": enabled,
+        "activeGroupsCount": sum(1 for v in (new_settings.get("botOn") or {}).values() if v),
+    }
+
+
+def handle_group_dlauto_toggle(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    enabled = bool(d.get("enabled", True))
+    target_ids = _resolve_target_group_ids(hub, uid, d)
+
+    def _mut(settings: dict) -> dict:
+        arr = [str(x) for x in settings.get("dlAuto", []) if x] if isinstance(settings.get("dlAuto"), list) else []
+        s = set(arr)
+        for gid in target_ids:
+            if enabled:
+                s.add(gid)
+            else:
+                s.discard(gid)
+        settings["dlAuto"] = sorted(s)
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    return {"groupIds": target_ids, "enabled": enabled, "dlAuto": list(new_settings.get("dlAuto", []))}
+
+
+def handle_group_mute_list(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    gid = str(d.get("groupId") or "").strip()
+    settings = read_settings(uid) if uid else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    all_map = settings.get("isSlientAll") if isinstance(settings.get("isSlientAll"), dict) else {}
+    silent_gp = ((settings.get("silent") or {}).get("group") or {}) if isinstance(settings.get("silent"), dict) else {}
+    if gid:
+        return {
+            "groupId": gid,
+            "isSlientAll": bool(all_map.get(gid, False)),
+            "muted": dict(silent_gp.get(gid) or {}) if isinstance(silent_gp.get(gid), dict) else {},
+        }
+    return {
+        "isSlientAll": {str(k): bool(v) for k, v in all_map.items() if v},
+        "groups": {str(k): dict(v) for k, v in silent_gp.items() if isinstance(v, dict) and v},
+    }
+
+
+def handle_group_mute_set(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    action = str(d.get("action") or "").strip().lower()
+    target = str(d.get("uid") or d.get("targetUid") or "").strip()
+    duration = max(0, int(d.get("duration_sec", 0) or 0))
+
+    def _mut(settings: dict) -> dict:
+        if action in ("mute_all", "unmute_all"):
+            am = settings.get("isSlientAll") if isinstance(settings.get("isSlientAll"), dict) else {}
+            am[gid] = (action == "mute_all")
+            settings["isSlientAll"] = am
+        elif action in ("mute", "unmute"):
+            if not target:
+                raise ValueError("Thiếu uid thành viên")
+            silent_root = settings.setdefault("silent", {})
+            gp_root = silent_root.setdefault("group", {})
+            gmap = gp_root.get(gid) if isinstance(gp_root.get(gid), dict) else {}
+            if action == "mute":
+                until_ts = (time.time() + duration) if duration > 0 else 0
+                gmap[target] = {"until": until_ts, "at": time.time()}
+            else:
+                gmap.pop(target, None)
+            gp_root[gid] = gmap
+        else:
+            raise ValueError(f"action không hợp lệ: {action}")
+        return settings
+
+    update_settings(uid, _mut)
+    return handle_group_mute_list(hub, {"author_id": uid, "groupId": gid})
+
+
+def handle_group_acl_list(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    settings = read_settings(uid) if uid else {}
+    acl = settings.get("acl") if isinstance(settings, dict) and isinstance(settings.get("acl"), dict) else {}
+    members_map = _load_members_map(uid)
+    entries = [
+        {"uid": str(u), "name": (members_map.get(str(u)) or {}).get("name") or "", "flags": list(fl)}
+        for u, fl in acl.items()
+        if isinstance(fl, list) and fl
+    ]
+    return {"author_id": uid, "count": len(entries), "entries": entries}
+
+
+def handle_group_acl_set(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    target = str(d.get("uid") or d.get("targetUid") or "").strip()
+    if not target:
+        raise ValueError("Thiếu uid")
+    action = str(d.get("action") or "").strip().lower()
+    flag = str(d.get("flag") or "bypass").strip().lower()
+    if flag != "bypass":
+        raise ValueError("Flag không hợp lệ (chỉ hỗ trợ bypass)")
+
+    def _mut(settings: dict) -> dict:
+        acl = settings.get("acl") if isinstance(settings.get("acl"), dict) else {}
+        cur = [str(x) for x in acl.get(target, []) if x] if isinstance(acl.get(target), list) else []
+        if action == "grant":
+            if flag not in cur:
+                cur.append(flag)
+            acl[target] = cur
+        elif action == "revoke":
+            cur = [x for x in cur if x != flag]
+            if cur:
+                acl[target] = cur
+            else:
+                acl.pop(target, None)
+        else:
+            raise ValueError(f"action không hợp lệ: {action}")
+        settings["acl"] = acl
+        return settings
+
+    update_settings(uid, _mut)
+    return handle_group_acl_list(hub, {"author_id": uid})
+
+
+def handle_anti_threshold_get(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    settings = read_settings(uid) if uid else {}
+    return {"author_id": uid, **_extract_thresholds_dict(settings if isinstance(settings, dict) else {})}
+
+
+def handle_anti_threshold_set(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    th = max(1, min(50, int(d.get("threshold", 7))))
+    module = str(d.get("module") or "").strip().lower()
+    if module.startswith("anti"):
+        module = module[4:]
+    apply_all = bool(d.get("applyAll", False))
+    if module and module not in ANTI_THRESHOLD_MODULES:
+        raise ValueError(f"Module không hợp lệ: {module}")
+
+    def _mut(settings: dict) -> dict:
+        cfg = settings.get("antiSettings") if isinstance(settings.get("antiSettings"), dict) else {}
+        per = cfg.get("moduleThresholds") if isinstance(cfg.get("moduleThresholds"), dict) else {}
+        if apply_all:
+            cfg["kickThreshold"] = th
+            for m in ANTI_THRESHOLD_MODULES:
+                per[m] = th
+        elif module:
+            per[module] = th
+        else:
+            cfg["kickThreshold"] = th
+        cfg["moduleThresholds"] = per
+        settings["antiSettings"] = cfg
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    return {"author_id": uid, **_extract_thresholds_dict(new_settings)}
+
+
+def handle_group_violations_list(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    gid = str(d.get("groupId") or "").strip()
+    settings = read_settings(uid) if uid else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    av = settings.get("antiViolations") if isinstance(settings.get("antiViolations"), dict) else {}
+    dv = settings.get("dailyViolations") if isinstance(settings.get("dailyViolations"), dict) else {}
+    if gid:
+        return {
+            "groupId": gid,
+            "antiViolations": dict(av.get(gid) or {}) if isinstance(av.get(gid), dict) else {},
+            "dailyViolations": dict(dv.get(gid) or {}) if isinstance(dv.get(gid), dict) else {},
+        }
+    summary = {}
+    for g_k in set(av.keys()) | set(dv.keys()):
+        dv_g = dv.get(g_k) if isinstance(dv.get(g_k), dict) else {}
+        summary[str(g_k)] = {
+            "dailyUsers": len(dv_g),
+            "modules": list((av.get(g_k) or {}).keys()) if isinstance(av.get(g_k), dict) else [],
+        }
+    return {"author_id": uid, "groupsCount": len(summary), "summary": summary}
+
+
+def handle_group_violations_clear(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    clear_all = bool(d.get("all", False))
+    gid = str(d.get("groupId") or "").strip()
+    target = str(d.get("uid") or d.get("targetUid") or "").strip()
+    mod = str(d.get("module") or "").strip().lower()
+    if mod.startswith("anti"):
+        mod = mod[4:]
+
+    def _mut(settings: dict) -> dict:
+        if clear_all:
+            settings["antiViolations"] = {}
+            settings["dailyViolations"] = {}
+            return settings
+        if not gid:
+            raise ValueError("Thiếu groupId hoặc all=true")
+        av = settings.get("antiViolations") if isinstance(settings.get("antiViolations"), dict) else {}
+        dv = settings.get("dailyViolations") if isinstance(settings.get("dailyViolations"), dict) else {}
+        if target:
+            if isinstance(av.get(gid), dict):
+                if mod and isinstance(av[gid].get(mod), dict):
+                    av[gid][mod].pop(target, None)
+                else:
+                    for m_d in av[gid].values():
+                        if isinstance(m_d, dict):
+                            m_d.pop(target, None)
+            if isinstance(dv.get(gid), dict):
+                dv[gid].pop(target, None)
+        elif mod:
+            if isinstance(av.get(gid), dict):
+                av[gid].pop(mod, None)
+        else:
+            av.pop(gid, None)
+            dv.pop(gid, None)
+        settings["antiViolations"] = av
+        settings["dailyViolations"] = dv
+        return settings
+
+    update_settings(uid, _mut)
+    return {"cleared": True, "all": clear_all, "groupId": gid, "uid": target, "module": mod}
+
+
+def handle_group_chat_top(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    gid = str(d.get("groupId") or "").strip()
+    n = max(1, min(100, int(d.get("n", 15) or 15)))
+    if not uid:
+        return {"rows": [], "scope": "group" if gid else "global"}
+    members_map = _load_members_map(uid)
+    if gid:
+        rows = chatCounter.get_top_group(uid, gid, n)
+        for r in rows:
+            u = str(r.get("userId") or "")
+            r["name"] = (members_map.get(u) or {}).get("name") or f"User {u[-6:]}"
+        return {"scope": "group", "groupId": gid, "rows": rows}
+    rows = chatCounter.get_top_global(uid, n)
+    cached_groups = load_json(_groups_cache_path(uid), [])
+    gnames = {str(g.get("id")): str(g.get("name") or "") for g in cached_groups if isinstance(g, dict) and g.get("id")}
+    for r in rows:
+        g = str(r.get("groupId") or "")
+        r["name"] = gnames.get(g) or f"Nhóm {g[-6:]}"
+    return {"scope": "global", "rows": rows}
+
+
+def handle_system_health(hub, d: dict) -> Dict[str, Any]:
+    import sys
+    from app.login import data as login_data
+    now = time.time()
+    status = hub.build_status()
+    clients = login_data.get_all_clients()
+    bot_details = []
+    for key, c in clients.items():
+        last_rx = float(getattr(c, "_last_rx_ts", 0.0) or 0.0)
+        bot_details.append({
+            "key": str(key),
+            "uid": str(getattr(c, "uid", "") or ""),
+            "name": str(getattr(c, "bot", "") or ""),
+            "listening": bool(getattr(c, "listening", False)),
+            "prefix": str(getattr(c, "prefix", ",") or ","),
+            "commands_count": len(getattr(c, "commands", {}) or {}),
+            "last_rx_ago_s": int(now - last_rx) if last_rx > 0 else None,
+        })
+    return {
+        **status,
+        "python_ver": sys.version.split()[0],
+        "bot_details": bot_details,
+    }
+
+
+def handle_system_cache_clear(hub, d: dict) -> Dict[str, Any]:
+    import gc
+    from src.services.utils.jsonio import invalidate_settings_cache
+    clear_global_bg_cache()
+    invalidate_settings_cache()
+    max_age = max(0, int(d.get("max_age_sec", 1800) or 1800))
+    now = time.time()
+    removed = 0
+    cache_root = os.path.join("data", "assets", "cache")
+    protected = {"event_bg", "web_bg", "check_bg", "giaykhen_bg", "font", "fonts", "pstk_lists", "bin"}
+    exts = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp3", ".mp4", ".m4a", ".wav", ".ogg", ".aac", ".tmp"}
+    if os.path.isdir(cache_root):
+        for cur_root, dirnames, filenames in os.walk(cache_root):
+            dirnames[:] = [dn for dn in dirnames if dn.lower() not in protected]
+            for fn in filenames:
+                low = fn.lower()
+                if low == "global_bg.jpg":
+                    continue
+                if os.path.splitext(low)[1] not in exts:
+                    continue
+                fp = os.path.join(cur_root, fn)
+                try:
+                    if (now - os.path.getmtime(fp)) >= max_age:
+                        os.remove(fp)
+                        removed += 1
+                except Exception:
+                    pass
+    gc.collect()
+    st = hub.build_status()
+    return {"cleared": True, "removed_files": removed, "ram_mb": st.get("ram_mb")}
+
+
+def handle_system_turso_sync(hub, d: dict) -> Dict[str, Any]:
+    from .turso_store import turso_store
+    action = str(d.get("action") or "flush").strip().lower()
+    if action == "push" and turso_store.is_enabled():
+        cfg = hub._load_login()
+        if isinstance(cfg, dict) and cfg.get("data"):
+            turso_store.set_sync("login_json", cfg)
+        _, uid = _resolve_bot_entry_and_uid(hub, d)
+        if uid:
+            settings = read_settings(uid)
+            if isinstance(settings, dict) and settings:
+                turso_store.set_sync(f"bot_settings:{uid}", settings)
+    turso_store.flush()
+    return {"action": action, "turso": turso_store.status()}
