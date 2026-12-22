@@ -177,7 +177,9 @@ API_GROUPS: Dict[str, tuple] = {
         "group.settings.update", "group.anti.set", "group.anti.toggle_all",
         "group.events.set", "group.events.toggle_all", "group.batch.update",
         "group.settings.copy", "group.badwords.update", "group.sync",
-        "group.members.list", "group.members.sync", "group.chat.top", "stats.reset",
+        "group.members.list", "group.members.sync", "group.chat.top",
+        "group.messages.list", "group.commands.get", "group.commands.toggle",
+        "stats.reset",
     ),
     "moderation": (
         "group.mute.list", "group.mute.set", "group.acl.list", "group.acl.set",
@@ -936,6 +938,17 @@ class WSGateway:
         if op == "group.members.list":
             return await loop.run_in_executor(None, ws_handlers.handle_group_members_list, self, d)
 
+        if op == "group.messages.list":
+            return await loop.run_in_executor(None, ws_handlers.handle_group_messages_list, self, d)
+
+        if op == "group.commands.get":
+            return await loop.run_in_executor(None, ws_handlers.handle_group_commands_get, self, d)
+
+        if op == "group.commands.toggle":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_commands_toggle, self, d)
+            ws_store.record(direction="ws", kind="group.cmd", thread_id=str(d.get("groupId") or ""), text=f"off={res.get('offCount')}")
+            return res
+
         if op == "group.anti.toggle_all":
             res = await loop.run_in_executor(None, ws_handlers.handle_group_anti_toggle_all, self, d)
             item = ws_store.record(
@@ -1438,9 +1451,10 @@ class WSGateway:
         if op == "zalo.send":
             from api.util.Enum import ThreadType
             from api.util.msg import Message
-            client = self._resolve_client(d.get("bot_id"))
+            req_bot = str(d.get("bot_id") or d.get("author_id") or "").strip()
+            client = ws_handlers._resolve_client_for_uid(self, req_bot) if req_bot else self._resolve_client(None)
             if client is None:
-                raise ValueError("Chưa có bot nào đang hoạt động")
+                raise ValueError("Tài khoản bot này chưa hoạt động")
             tid = str(d.get("threadId") or "").strip()
             text = str(d.get("text") or "")
             tt_raw = str(d.get("threadType") or "GROUP").upper()
@@ -1451,16 +1465,18 @@ class WSGateway:
             return {"sent": _to_jsonable(sent)}
 
         if op == "zalo.account":
-            client = self._resolve_client(d.get("bot_id"))
+            req_bot = str(d.get("bot_id") or d.get("author_id") or "").strip()
+            client = ws_handlers._resolve_client_for_uid(self, req_bot) if req_bot else self._resolve_client(None)
             if client is None:
-                raise ValueError("Chưa có bot nào đang hoạt động")
+                raise ValueError("Tài khoản bot này chưa hoạt động")
             info = await loop.run_in_executor(None, client.fetchAccountInfo)
             return _to_jsonable(info)
 
         if op == "zalo.call":
-            client = self._resolve_client(d.get("bot_id"))
+            req_bot = str(d.get("bot_id") or d.get("author_id") or "").strip()
+            client = ws_handlers._resolve_client_for_uid(self, req_bot) if req_bot else self._resolve_client(None)
             if client is None:
-                raise ValueError("Chưa có bot nào đang hoạt động")
+                raise ValueError("Tài khoản bot này chưa hoạt động")
             method_name = str(d.get("method") or "").strip()
             if not method_name or method_name.startswith("_") or method_name not in _get_allowed_zalo_methods():
                 raise PermissionError(f"method_not_allowed:{method_name}")

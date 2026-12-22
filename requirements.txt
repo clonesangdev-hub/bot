@@ -17,6 +17,7 @@ filetype
 imageio-ffmpeg
 # QR Code
 qrcode[pil]
+zxing-cpp
 # Cryptography
 pycryptodome
 # Utilities

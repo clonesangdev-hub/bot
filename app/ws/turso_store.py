@@ -459,6 +459,19 @@ class TursoStore:
                     _atomic_write_json(dst, val)
                     summary["restored"] += 1
                     summary["keys"].append(k)
+
+            # 9. Per-account rep_react configs: rep_react:<uid> -> <base_dir>/rep_react/rep_react_<uid>.json
+            rr_dir = os.path.join(base_dir, "rep_react")
+            for k, val in remote.items():
+                if not k.startswith("rep_react:") or not isinstance(val, dict):
+                    continue
+                uid = k[len("rep_react:"):].strip()
+                if not uid or "/" in uid or "\\" in uid or ".." in uid:
+                    continue
+                dst = os.path.join(rr_dir, f"rep_react_{uid}.json")
+                _atomic_write_json(dst, val)
+                summary["restored"] += 1
+                summary["keys"].append(k)
         finally:
             self._restoring = False
 

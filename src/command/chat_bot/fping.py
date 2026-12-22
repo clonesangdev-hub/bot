@@ -33,11 +33,20 @@ def _save_state(state):
                 json.dump(_STATE_CACHE, f, indent=2, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[fping] Failed to write {STATE_PATH}: {e}")
-def _is_enabled(threadId):
-    return bool(_load_state().get(str(threadId), False))
-def _set_enabled(threadId, value):
+def _state_key(uid, threadId):
+    u = str(uid or "").strip()
+    t = str(threadId)
+    return f"{u}:{t}" if u else t
+def _is_enabled(threadId, uid=""):
+    st = _load_state()
+    if uid:
+        sk = _state_key(uid, threadId)
+        if sk in st:
+            return bool(st.get(sk, False))
+    return bool(st.get(str(threadId), False))
+def _set_enabled(threadId, value, uid=""):
     state = _load_state()
-    state[str(threadId)] = bool(value)
+    state[_state_key(uid, threadId)] = bool(value)
     _save_state(state)
 def _utf16_len(s):
     return len(s.encode("utf-16-le")) // 2
@@ -104,7 +113,7 @@ def _cmd_toggle(self, message, data, userId, threadId, type, value):
         _send_faketype_card(self, data, userId, threadId, type, False,
                              "Cần quyền Group Admin trở lên để bật/tắt.")
         return
-    _set_enabled(threadId, value)
+    _set_enabled(threadId, value, uid=getattr(self, "uid", ""))
     if value:
         try:
             result = self.setTyping(threadId, type)
@@ -139,7 +148,7 @@ def fpingCommand(self, message, data, userId, threadId, type):
             pass
 def fpingIntercept(self, message, data, userId, threadId, type):
     try:
-        enabled = _is_enabled(threadId)
+        enabled = _is_enabled(threadId, uid=getattr(self, "uid", ""))
         if enabled:
             try:
                 result = self.setTyping(threadId, type)

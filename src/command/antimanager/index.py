@@ -43,6 +43,8 @@ _ANTI_DISPATCH = (
 def handleListenAnti(self, message, data, userId, threadId, type):
     settings = read_settings(self.uid) or {}
     tid_s = str(threadId)
+    if not (settings.get("botOn") or {}).get(tid_s):
+        return
     if (settings.get("botOff") or {}).get(tid_s):
         return
     if is_whitelisted(self.uid, userId):
@@ -54,7 +56,7 @@ def handleListenAnti(self, message, data, userId, threadId, type):
     enabled = [
         (fn, name)
         for key, fn, name in _ANTI_DISPATCH
-        if (settings.get(key) and (tid_s in settings.get(key) or threadId in settings.get(key)))
+        if (settings.get(key) and any(str(x) == tid_s for x in (settings.get(key) if isinstance(settings.get(key), (list, tuple, set, dict)) else ())))
     ]
     if enabled:
         before_v = 0

@@ -28,7 +28,7 @@ EVENT_KEYS = (
 ANTI_LIST_KEYS = (
     "antiUrl", "antiSpam", "antiBot", "antiBotV2", "antiCard", "antiQR",
     "antiForward", "antiTag", "antiPhoto", "antiVoice",
-    "antiFile", "antiNude", "antiSetup", "antiAdd",
+    "antiFile", "antiNude", "antiSetup",
 )
 
 ANTI_THRESHOLD_MODULES = (
@@ -251,12 +251,39 @@ def _resolve_bot_entry_and_uid(hub, d: dict) -> Tuple[Optional[dict], str]:
     return entry, uid
 
 
-def _resolve_client_for_uid(hub, uid: str):
-    if uid:
-        c = hub._resolve_client(uid)
-        if c is not None:
+_GROUP_AUTO_SYNC_TS: Dict[str, float] = {}
+_GROUP_AUTO_SYNC_LOCK = threading.Lock()
+
+
+def _resolve_client_for_uid(hub, uid: str, strict: bool = False):
+    u = str(uid or "").strip()
+    if u:
+        c = hub._resolve_client(u)
+        if c is not None and str(getattr(c, "uid", "") or "") == u:
             return c
+        return None
+    if strict:
+        return None
     return hub._resolve_client(None)
+
+
+def _maybe_auto_sync_groups(hub, uid: str, force: bool = False) -> None:
+    safe = _safe_id(uid)
+    if not safe:
+        return
+    now = time.time()
+    with _GROUP_AUTO_SYNC_LOCK:
+        last_ts = _GROUP_AUTO_SYNC_TS.get(safe, 0.0)
+        if not force and (now - last_ts) < 30.0:
+            return
+        _GROUP_AUTO_SYNC_TS[safe] = now
+    client = _resolve_client_for_uid(hub, safe, strict=True)
+    if client is None:
+        return
+    try:
+        _sync_groups_impl(hub, safe, client)
+    except Exception:
+        pass
 
 
 def _safe_id(val: Any) -> str:
@@ -652,6 +679,12 @@ def handle_bot_dashboard(hub, d: dict) -> Dict[str, Any]:
 
 def handle_group_list(hub, d: dict) -> Dict[str, Any]:
     _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if uid:
+        cached = load_json(_groups_cache_path(uid), [])
+        if d.get("sync") is True:
+            _maybe_auto_sync_groups(hub, uid, force=True)
+        elif not isinstance(cached, list) or len(cached) <= 2:
+            _maybe_auto_sync_groups(hub, uid, force=False)
     dash = handle_bot_dashboard(hub, {"author_id": uid, "lite": True})
     groups = dash.get("groups", [])
     q_norm = _strip_vn_accents(d.get("q") or "").strip()
@@ -988,6 +1021,12 @@ def _ensure_adv_scheduler(client) -> None:
 
 def handle_adv_groups_list(hub, d: dict) -> Dict[str, Any]:
     _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if uid:
+        cached = load_json(_groups_cache_path(uid), [])
+        if d.get("sync") is True:
+            _maybe_auto_sync_groups(hub, uid, force=True)
+        elif not isinstance(cached, list) or len(cached) <= 2:
+            _maybe_auto_sync_groups(hub, uid, force=False)
     adv = _read_adv_data(uid)
     mode = adv["mode"]
     allow_set = set(adv["allowGroups"])
@@ -1234,55 +1273,124 @@ def _extract_member_ids(ginfo: Any) -> List[str]:
     return list(dict.fromkeys(out))
 
 
-def handle_group_sync(hub, d: dict) -> Dict[str, Any]:
-    _, uid = _resolve_bot_entry_and_uid(hub, d)
-    client = _resolve_client_for_uid(hub, uid)
-    if client is None:
-        raise ValueError("Chưa có bot nào đang hoạt động để đồng bộ nhóm")
-    if not uid:
-        uid = str(getattr(client, "uid", "") or "")
+def _parse_group_info_item(gid: str, g: Any, members_map: dict) -> Tuple[Dict[str, Any], int]:
+    if not isinstance(g, dict):
+        g = getattr(g, "__dict__", {}) or {}
+    mem_ids = _extract_member_ids(g)
+    new_m = 0
+    for cm in (g.get("currentMems") or []):
+        if not isinstance(cm, dict):
+            cm = getattr(cm, "__dict__", {}) or {}
+        cuid = str(cm.get("id") or cm.get("uid") or "").strip()
+        if not cuid:
+            continue
+        if cuid not in mem_ids:
+            mem_ids.append(cuid)
+        cname = str(cm.get("dName") or cm.get("zaloName") or cm.get("displayName") or "").strip()
+        cavatar = str(cm.get("avatar") or "").strip()
+        if cname or cavatar:
+            existing = members_map.get(cuid) or {}
+            if cuid not in members_map:
+                new_m += 1
+            members_map[cuid] = {
+                "uid": cuid,
+                "name": cname or existing.get("name") or "",
+                "avatar": cavatar or existing.get("avatar") or "",
+            }
+    for muid in mem_ids:
+        if muid not in members_map:
+            members_map[muid] = {"uid": muid, "name": "", "avatar": ""}
+            new_m += 1
+    meta = {
+        "id": str(gid),
+        "name": str(g.get("name") or f"Nhóm {str(gid)[-6:]}"),
+        "totalMember": int(g.get("totalMember") or g.get("memberCount") or len(mem_ids)),
+        "avatar": str(g.get("avt") or g.get("avatar") or g.get("fullAvt") or ""),
+        "creatorId": str(g.get("creatorId") or ""),
+        "adminIds": [str(x) for x in g.get("adminIds", []) if x],
+        "memberUids": mem_ids,
+    }
+    return meta, new_m
 
+
+def _sync_groups_impl(hub, uid: str, client) -> Tuple[int, int]:
     all_res = client.fetchAllGroups()
     grid_map = getattr(all_res, "gridVerMap", None) or {}
     if not isinstance(grid_map, dict):
         grid_map = {}
-    gids = list(grid_map.keys())
+    gids = [str(g) for g in grid_map.keys() if g]
 
     groups_out: List[Dict[str, Any]] = []
     members_map = _load_members_map(uid)
     new_members = 0
+    seen_gids = set()
 
-    for gid in gids:
+    chunk_size = 25
+    for i in range(0, len(gids), chunk_size):
+        chunk = gids[i:i + chunk_size]
+        batch_ok = False
         try:
-            info_obj = client.fetchGroupInfo(str(gid))
+            info_obj = client.fetchGroupInfo({gid: 0 for gid in chunk})
             gmap = getattr(info_obj, "gridInfoMap", None) or {}
-            g = gmap.get(str(gid)) or {}
-            if not isinstance(g, dict):
-                g = getattr(g, "__dict__", {}) or {}
-            mem_ids = _extract_member_ids(g)
-            groups_out.append({
-                "id": str(gid),
-                "name": str(g.get("name") or f"Nhóm {str(gid)[-6:]}"),
-                "totalMember": int(g.get("totalMember") or g.get("memberCount") or len(mem_ids)),
-                "avatar": str(g.get("avt") or g.get("avatar") or g.get("fullAvt") or ""),
-                "creatorId": str(g.get("creatorId") or ""),
-                "adminIds": [str(x) for x in g.get("adminIds", []) if x],
-                "memberUids": mem_ids,
-            })
-            for muid in mem_ids:
-                if muid not in members_map:
-                    members_map[muid] = {"uid": muid, "name": "", "avatar": ""}
-                    new_members += 1
+            if isinstance(gmap, dict) and gmap:
+                for gid in chunk:
+                    g = gmap.get(gid) or gmap.get(str(gid))
+                    if g is not None:
+                        meta, nm = _parse_group_info_item(gid, g, members_map)
+                        groups_out.append(meta)
+                        seen_gids.add(gid)
+                        new_members += nm
+                batch_ok = True
         except Exception:
-            continue
+            batch_ok = False
+
+        if not batch_ok:
+            for gid in chunk:
+                try:
+                    info_obj = client.fetchGroupInfo(gid)
+                    gmap = getattr(info_obj, "gridInfoMap", None) or {}
+                    g = gmap.get(gid) or {}
+                    meta, nm = _parse_group_info_item(gid, g, members_map)
+                    groups_out.append(meta)
+                    seen_gids.add(gid)
+                    new_members += nm
+                except Exception:
+                    continue
+
+    # Ensure any gid missing from batch response is still represented cleanly
+    for gid in gids:
+        if gid not in seen_gids:
+            try:
+                info_obj = client.fetchGroupInfo(gid)
+                gmap = getattr(info_obj, "gridInfoMap", None) or {}
+                g = gmap.get(gid) or {}
+                if g:
+                    meta, nm = _parse_group_info_item(gid, g, members_map)
+                    groups_out.append(meta)
+                    new_members += nm
+            except Exception:
+                continue
 
     save_json(_groups_cache_path(uid), groups_out)
     _turso_sync_groups_cache(uid, groups_out)
     if new_members:
         save_json(_members_cache_path(uid), members_map)
+        _turso_sync_members_cache(uid, members_map)
+    return len(groups_out), new_members
 
+
+def handle_group_sync(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    client = _resolve_client_for_uid(hub, uid, strict=bool(uid))
+    if client is None:
+        raise ValueError("Chưa có bot nào đang hoạt động để đồng bộ nhóm")
+    if not uid:
+        uid = str(getattr(client, "uid", "") or "")
+    synced_count, new_members = _sync_groups_impl(hub, uid, client)
+    with _GROUP_AUTO_SYNC_LOCK:
+        _GROUP_AUTO_SYNC_TS[_safe_id(uid)] = time.time()
     return {
-        "synced_count": len(groups_out),
+        "synced_count": synced_count,
         "synced_members": new_members,
         "dashboard": handle_bot_dashboard(hub, {"author_id": uid}),
     }
@@ -1466,9 +1574,10 @@ def handle_bot_manual_login(hub, d: dict) -> Dict[str, Any]:
 def handle_zalo_react(hub, d: dict) -> Dict[str, Any]:
     import types as _types
     from api.util.Enum import ThreadType
-    client = hub._resolve_client(d.get("bot_id") or d.get("author_id"))
+    req_bot = str(d.get("bot_id") or d.get("author_id") or "").strip()
+    client = _resolve_client_for_uid(hub, req_bot) if req_bot else hub._resolve_client(None)
     if client is None:
-        raise ValueError("Chưa có bot nào đang hoạt động")
+        raise ValueError("Tài khoản bot này chưa hoạt động")
     tid = str(d.get("threadId") or "").strip()
     msg_id = str(d.get("msgId") or "").strip()
     cli_id = str(d.get("cliMsgId") or "").strip()
@@ -1489,9 +1598,10 @@ def handle_zalo_react(hub, d: dict) -> Dict[str, Any]:
 
 def handle_zalo_sticker(hub, d: dict) -> Dict[str, Any]:
     from api.util.Enum import ThreadType
-    client = hub._resolve_client(d.get("bot_id") or d.get("author_id"))
+    req_bot = str(d.get("bot_id") or d.get("author_id") or "").strip()
+    client = _resolve_client_for_uid(hub, req_bot) if req_bot else hub._resolve_client(None)
     if client is None:
-        raise ValueError("Chưa có bot nào đang hoạt động")
+        raise ValueError("Tài khoản bot này chưa hoạt động")
     tid = str(d.get("threadId") or "").strip()
     sticker_id = d.get("stickerId")
     cate_id = d.get("cateId")
@@ -1508,8 +1618,9 @@ def handle_icon_settings_get(hub, d: dict) -> Dict[str, Any]:
     _, uid = _resolve_bot_entry_and_uid(hub, d)
     settings = read_settings(uid) if uid else {}
     gs = _build_global_settings_dict(settings if isinstance(settings, dict) else {})
-    rr = dict(rep_react.get_config() or {})
+    rr = dict(rep_react.get_config(uid=uid) or {})
     return {
+        "author_id": uid,
         "cmdAutoReact": gs["cmdAutoReact"],
         "cmdReactIcon": gs["cmdReactIcon"],
         "repReact": rr,
@@ -1530,20 +1641,20 @@ def handle_icon_settings_update(hub, d: dict) -> Dict[str, Any]:
 
     rr_in = d.get("repReact") if isinstance(d.get("repReact"), dict) else d
     if isinstance(rr_in.get("enabled"), bool):
-        rep_react.set_enabled(rr_in["enabled"])
+        rep_react.set_enabled(rr_in["enabled"], uid=uid)
     if rr_in.get("chance") is not None:
         try:
-            rep_react.set_chance(int(rr_in["chance"]))
+            rep_react.set_chance(int(rr_in["chance"]), uid=uid)
         except Exception:
             pass
     if isinstance(rr_in.get("add_icon"), str) and rr_in["add_icon"].strip():
-        rep_react.add_icon(rr_in["add_icon"].strip()[:32])
+        rep_react.add_icon(rr_in["add_icon"].strip()[:32], uid=uid)
     if isinstance(rr_in.get("del_icon"), str) and rr_in["del_icon"].strip():
-        rep_react.del_icon(rr_in["del_icon"].strip()[:32])
+        rep_react.del_icon(rr_in["del_icon"].strip()[:32], uid=uid)
     if isinstance(rr_in.get("custom_icons"), list):
-        cfg = rep_react.get_config()
+        cfg = rep_react.get_config(uid=uid)
         cfg["custom_icons"] = list(dict.fromkeys(str(x).strip()[:32] for x in rr_in["custom_icons"] if str(x).strip()))[:50]
-        rep_react._save_config(cfg)
+        rep_react._save_config(cfg, uid=uid)
 
     return handle_icon_settings_get(hub, {"author_id": uid})
 
@@ -1593,11 +1704,14 @@ def handle_features_get(hub, d: dict) -> Dict[str, Any]:
     maint = [str(x) for x in settings.get("maintenance", []) if x] if isinstance(settings.get("maintenance"), list) else []
     client = _resolve_client_for_uid(hub, uid)
     prefix = (entry.get("prefix") if entry else None) or (getattr(client, "prefix", None) if client else None) or ","
+    aa_raw = settings.get("antiAdd")
+    aa_dict = aa_raw if isinstance(aa_raw, dict) else {"enabled": False, "until": None}
     return {
         "author_id": uid,
         "prefix": prefix,
         "globalSettings": _build_global_settings_dict(settings),
-        "repReact": dict(rep_react.get_config() or {}),
+        "antiAdd": {"enabled": bool(aa_dict.get("enabled", False)), "until": aa_dict.get("until")},
+        "repReact": dict(rep_react.get_config(uid=uid) or {}),
         "dlAuto": dl_auto,
         "maintenance": maint,
         "antiThresholds": _extract_thresholds_dict(settings),
@@ -1651,6 +1765,22 @@ def handle_features_toggle(hub, d: dict) -> Dict[str, Any]:
             raise ValueError("Thiếu value cho prefix")
         res = handle_global_settings_update(hub, {"author_id": uid, "prefix": pfx, "compact": True})
         return {"feature": feature, "value": res.get("prefix"), "scope": "global"}
+
+    if feature == "antiAdd":
+        if not isinstance(enabled, bool):
+            raise ValueError("feature antiAdd yêu cầu enabled (bool)")
+        until_ts = None
+        if enabled and d.get("duration_sec"):
+            try:
+                dur = max(60, int(d["duration_sec"]))
+                until_ts = time.time() + dur
+            except Exception:
+                until_ts = None
+        def _mut_aa(settings: dict) -> dict:
+            settings["antiAdd"] = {"enabled": bool(enabled), "until": until_ts}
+            return settings
+        update_settings(uid, _mut_aa)
+        return {"feature": "antiAdd", "enabled": bool(enabled), "until": until_ts, "scope": "account"}
 
     if not isinstance(enabled, bool):
         raise ValueError(f"feature {feature} yêu cầu enabled (bool)")
@@ -2787,3 +2917,149 @@ def handle_checkin_users_manage(hub, d: dict) -> Dict[str, Any]:
     except Exception:
         pass
     return {"ok": True, "action": action, "zalo_uid": z_uid, "web_id": wid}
+
+
+# --- Per-Box Chat History & Per-Box Command Toggles ---
+
+def handle_group_messages_list(hub, d: dict) -> Dict[str, Any]:
+    from .store import ws_store
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    limit = max(1, min(200, int(d.get("limit", 80) or 80)))
+    members_map = _load_members_map(uid)
+    with ws_store._lock:
+        raw_items = list(ws_store._items)
+    msgs: List[Dict[str, Any]] = []
+    for it in raw_items:
+        if not isinstance(it, dict):
+            continue
+        if str(it.get("tid") or "") != gid:
+            continue
+        direction = str(it.get("d") or "")
+        if direction not in ("in", "out"):
+            continue
+        if uid and it.get("b") and str(it.get("b")) != uid:
+            continue
+        sender_id = str(it.get("u") or "")
+        prof = members_map.get(sender_id) or {}
+        sender_name = "Bot" if direction == "out" else (prof.get("name") or (f"User {sender_id[-6:]}" if sender_id else "Thành viên"))
+        msgs.append({
+            "t": int(it.get("t") or 0),
+            "d": direction,
+            "k": str(it.get("k") or ""),
+            "u": sender_id,
+            "name": sender_name,
+            "m": str(it.get("m") or ""),
+        })
+    if len(msgs) > limit:
+        msgs = msgs[-limit:]
+    return {"author_id": uid, "groupId": gid, "total": len(msgs), "messages": msgs}
+
+
+def handle_group_commands_get(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    settings = read_settings(uid) if uid else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    raw_cmds = settings.get("command", [])
+    maint_set = {str(x) for x in settings.get("maintenance", []) if x} if isinstance(settings.get("maintenance"), list) else set()
+    grp_off_map = settings.get("groupCommandsOff") if isinstance(settings.get("groupCommandsOff"), dict) else {}
+    off_set = {str(x) for x in (grp_off_map.get(gid) or []) if x} if isinstance(grp_off_map.get(gid), list) else set()
+    q_norm = _strip_vn_accents(d.get("q") or "").strip()
+
+    items_src = []
+    if isinstance(raw_cmds, list):
+        items_src = [c for c in raw_cmds if isinstance(c, dict) and c.get("name")]
+    elif isinstance(raw_cmds, dict):
+        items_src = [{"name": k, **v} for k, v in raw_cmds.items() if isinstance(v, dict)]
+
+    out: List[Dict[str, Any]] = []
+    for c in items_src:
+        name = str(c.get("name") or "").strip()
+        if not name:
+            continue
+        desc = str(c.get("description") or "")
+        alias = [str(a) for a in (c.get("alias") or []) if a] if isinstance(c.get("alias"), list) else []
+        if q_norm:
+            hay = _strip_vn_accents(f"{name} {desc} {' '.join(alias)}")
+            if q_norm not in hay:
+                continue
+        g_status = bool(c.get("status", True))
+        out.append({
+            "name": name,
+            "description": desc,
+            "alias": alias,
+            "permission": int(c.get("permission", 0) or 0),
+            "globalStatus": g_status,
+            "enabled": (name not in off_set) and g_status,
+            "boxOff": name in off_set,
+            "maintenance": name in maint_set,
+        })
+    out.sort(key=lambda x: x["name"].lower())
+    return {
+        "author_id": uid,
+        "groupId": gid,
+        "total": len(out),
+        "offCount": len(off_set),
+        "offList": sorted(off_set),
+        "commands": out,
+    }
+
+
+def handle_group_commands_toggle(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    enabled = bool(d.get("enabled", True))
+    apply_all = bool(d.get("all", False))
+    names: List[str] = []
+    if d.get("name"):
+        names.append(str(d["name"]).strip())
+    if isinstance(d.get("names"), list):
+        names.extend(str(x).strip() for x in d["names"] if str(x).strip())
+    names = list(dict.fromkeys(x for x in names if x))
+    if not apply_all and not names:
+        raise ValueError("Thiếu name, names hoặc all=true")
+
+    def _mut(settings: dict) -> dict:
+        goff = settings.get("groupCommandsOff") if isinstance(settings.get("groupCommandsOff"), dict) else {}
+        cur = {str(x) for x in (goff.get(gid) or []) if x} if isinstance(goff.get(gid), list) else set()
+        if apply_all:
+            if enabled:
+                cur.clear()
+            else:
+                raw_cmds = settings.get("command", [])
+                if isinstance(raw_cmds, list):
+                    cur = {str(c["name"]) for c in raw_cmds if isinstance(c, dict) and c.get("name")}
+                elif isinstance(raw_cmds, dict):
+                    cur = {str(k) for k in raw_cmds.keys()}
+        else:
+            for nm in names:
+                if enabled:
+                    cur.discard(nm)
+                else:
+                    cur.add(nm)
+        if cur:
+            goff[gid] = sorted(cur)
+        else:
+            goff.pop(gid, None)
+        settings["groupCommandsOff"] = goff
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    off_list = list(((new_settings.get("groupCommandsOff") or {}).get(gid)) or [])
+    return {
+        "author_id": uid,
+        "groupId": gid,
+        "enabled": enabled,
+        "offCount": len(off_list),
+        "offList": off_list,
+    }

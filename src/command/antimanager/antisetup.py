@@ -38,7 +38,7 @@ def handle_antisetup_event(self, threadId, changerId, event_type, old_value=None
     try:
         self.replyMessageStyle(
             f"Tự ý đổi {event_type} nhóm trái phép quá {threshold} lần, đã bị kick khỏi nhóm!",
-            None, threadId, "webchat",
+            None, threadId, ThreadType.GROUP,
             color="r", title="WARRING", userId=changerId,
         )
     except Exception:

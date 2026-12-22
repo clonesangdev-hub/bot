@@ -291,18 +291,12 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
                         is_high_admin = self.permissionLevel(str(userId), threadId) >= PermissionLevel.HIGH_ADMIN.value
                     except Exception:
                         is_high_admin = False
-                    has_feat = self._group_has_active_feature(settings, tid_s, threadId)
-                    if not is_high_admin and not has_feat:
-                        try:
-                            from app.ws import ws_hub
-                            if getattr(ws_hub, "_clients", None):
-                                _emit_ws("msg", "in", msgType or "webchat", self.uid, userId, threadId, True, msg)
-                        except Exception:
-                            pass
-                        return
-                    _emit_ws("msg", "in", msgType or "webchat", self.uid, userId, threadId, True, msg)
-                    if has_feat:
-                        self._handle_no_auth(message, data, userId, threadId, type)
+                    try:
+                        from app.ws import ws_hub
+                        if is_high_admin or getattr(ws_hub, "_clients", None):
+                            _emit_ws("msg", "in", msgType or "webchat", self.uid, userId, threadId, True, msg)
+                    except Exception:
+                        pass
                     if is_high_admin:
                         self._handle_authed(message, msg, data, userId, threadId, type)
                     return

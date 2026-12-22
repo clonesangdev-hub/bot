@@ -35,11 +35,20 @@ def _save_state(state):
                 json.dump(_STATE_CACHE, f, indent=2, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[stping] Failed to write {STATE_PATH}: {e}")
-def _is_enabled(threadId):
-    return bool(_load_state().get(str(threadId), False))
-def _set_enabled(threadId, value):
+def _state_key(uid, threadId):
+    u = str(uid or "").strip()
+    t = str(threadId)
+    return f"{u}:{t}" if u else t
+def _is_enabled(threadId, uid=""):
+    st = _load_state()
+    if uid:
+        sk = _state_key(uid, threadId)
+        if sk in st:
+            return bool(st.get(sk, False))
+    return bool(st.get(str(threadId), False))
+def _set_enabled(threadId, value, uid=""):
     state = _load_state()
-    state[str(threadId)] = bool(value)
+    state[_state_key(uid, threadId)] = bool(value)
     _save_state(state)
 def _set_enabled_all(this, value):
     try:
@@ -47,9 +56,10 @@ def _set_enabled_all(this, value):
     except Exception as e:
         logger.error(f"[stping] fetchAllGroups lỗi: {e}")
         return 0
+    uid = getattr(this, "uid", "")
     state = _load_state()
     for gid in group_ids:
-        state[gid] = bool(value)
+        state[_state_key(uid, gid)] = bool(value)
     _save_state(state)
     return len(group_ids)
 def _utf16_len(s):
@@ -66,10 +76,21 @@ def _tag_send(self, data, userId, threadId, type, title, body, title_color="2ecc
         except Exception:
             pass
 def _typing_loop(self):
+    my_uid = str(getattr(self, "uid", "") or "")
+    prefix = f"{my_uid}:" if my_uid else ""
     while True:
         try:
             state = _load_state()
-            enabled_ids = [gid for gid, v in state.items() if v]
+            enabled_ids = []
+            for key, v in state.items():
+                if not v:
+                    continue
+                ks = str(key)
+                if ":" in ks:
+                    if prefix and ks.startswith(prefix):
+                        enabled_ids.append(ks[len(prefix):])
+                else:
+                    enabled_ids.append(ks)
             for gid in enabled_ids:
                 try:
                     self.setTyping(gid, ThreadType.GROUP)
@@ -108,7 +129,7 @@ def stpingCommand(self, message, data, userId, threadId, type):
         )
         return
     if sub == "on":
-        _set_enabled(threadId, True)
+        _set_enabled(threadId, True, uid=getattr(self, "uid", ""))
         _tag_send(
             self, data, userId, threadId, type,
             "SUCCESS",
@@ -116,7 +137,7 @@ def stpingCommand(self, message, data, userId, threadId, type):
             title_color="2ecc71",
         )
     elif sub == "off":
-        _set_enabled(threadId, False)
+        _set_enabled(threadId, False, uid=getattr(self, "uid", ""))
         _tag_send(
             self, data, userId, threadId, type,
             "SUCCESS",

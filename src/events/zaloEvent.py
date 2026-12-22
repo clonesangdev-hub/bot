@@ -4,6 +4,7 @@ from api.util.Enum import ThreadType
 from src.services.utils.jsonio import read_settings, write_settings
 from src.services.pillow.eventCard import draw_event_card, draw_join_leave_card
 from src.command.antimanager.antiadd import handle_antiadd_event, is_antiadd_active
+from src.command.antimanager.antisetup import handle_antisetup_event, is_antisetup_active
 from src.command.chat_bot.approveMembers import handle_join_request_event
 from PIL import Image
 import os
@@ -150,6 +151,16 @@ def ZaloEventHandle(self, eventData, eventType):
         if _cfg_tmp.get("joinRequestOn"):
             _notify_text(self, groupId, f"Có yêu cầu tham gia nhóm {groupName} đang chờ duyệt.")
         return
+    if eventType == GroupEventType.UPDATE and sourceId and sourceId != str(self.uid) and is_antisetup_active(self.uid, groupId):
+        _new_name = str(getattr(eventData, "groupName", "") or "")
+        _new_avt = str(getattr(eventData, "avt", "") or "")
+        _new_desc = str(getattr(eventData, "description", "") or "")
+        _ev_kind = "name" if _new_name else ("avatar" if _new_avt else ("description" if _new_desc else "setup"))
+        _ev_val = _new_name or _new_avt or _new_desc or None
+        try:
+            handle_antisetup_event(self, groupId, sourceId, _ev_kind, old_value=None, new_value=_ev_val)
+        except Exception as _as_err:
+            print(f"[zaloEvent.antisetup] error: {_as_err}")
     cfg = _cfg(self.uid, groupId)
     if not cfg:
         return

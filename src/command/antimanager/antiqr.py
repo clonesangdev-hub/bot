@@ -1,63 +1,115 @@
 from app.core.index import *
+from src.services.init.admin import admin_of_bot
 from .antist import get_kick_threshold, add_violation, clear_violation, is_burst_spam, warn_text
 import io
 import json
 import urllib.request
+
 _QR_REASON = "hien nhom nay khong cho phep gui tin nhan chua (qr/link)"
+_SKIP_MSG_TYPES = frozenset({
+    "chat.sticker",
+    "chat.gif",
+    "chat.voice",
+    "chat.video.msg",
+    "webchat",
+    "chat.webchat",
+})
+
+
+def _has_nonempty_payload(val) -> bool:
+    if val is None:
+        return False
+    if isinstance(val, (bytes, bytearray)):
+        return len(val.strip()) > 0
+    return bool(str(val).strip())
+
+
 def _decode_qr(img_bytes):
+    if not img_bytes:
+        return False
+
+    # 1. zxing-cpp: Reed-Solomon checksum-verified QR decoding (zero false positives)
+    try:
+        import zxingcpp
+        from PIL import Image
+        im_zx = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+        try:
+            results = zxingcpp.read_barcodes(im_zx, formats=zxingcpp.BarcodeFormat.QRCode)
+        except TypeError:
+            results = zxingcpp.read_barcodes(im_zx)
+        for r in (results or []):
+            fmt = str(getattr(r, "format", "") or "")
+            if "QRCode" not in fmt and "QR_CODE" not in fmt and "qrcode" not in fmt.lower():
+                continue
+            if _has_nonempty_payload(getattr(r, "text", None)) or _has_nonempty_payload(getattr(r, "bytes", None)):
+                return True
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # 2. OpenCV: STRICTLY require non-empty decoded QR payload (NEVER bare detect/detectMulti!)
     try:
         import cv2
         import numpy as np
         arr = np.frombuffer(img_bytes, dtype=np.uint8)
         cv_img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-        if cv_img is None:
-            raise ValueError("cannot decode image")
-        detector = cv2.QRCodeDetector()
-        def _has_qr(img):
-            try:
-                ok, points = detector.detectMulti(img)
-                if ok and points is not None and len(points) > 0:
-                    return True
-            except Exception:
-                pass
-            try:
-                _, points = detector.detect(img)
-                if points is not None and len(points) > 0:
-                    return True
-            except Exception:
-                pass
-            return False
-        if _has_qr(cv_img):
-            return True
-        gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
-        if _has_qr(gray):
-            return True
-        h, w = gray.shape[:2]
-        if max(h, w) < 1000:
-            scale = 1000 / max(h, w)
-            resized = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-            if _has_qr(resized):
+        if cv_img is not None:
+            detector = cv2.QRCodeDetector()
+
+            def _try_decode(img) -> bool:
+                try:
+                    ok, decoded_info, _, _ = detector.detectAndDecodeMulti(img)
+                    if ok and decoded_info is not None:
+                        for s in decoded_info:
+                            if _has_nonempty_payload(s):
+                                return True
+                except Exception:
+                    pass
+                try:
+                    text, _, _ = detector.detectAndDecode(img)
+                    if _has_nonempty_payload(text):
+                        return True
+                except Exception:
+                    pass
+                return False
+
+            if _try_decode(cv_img):
                 return True
-            gray_for_next = resized
-        else:
-            gray_for_next = gray
-        blur = cv2.GaussianBlur(gray_for_next, (0, 0), 3)
-        sharp = cv2.addWeighted(gray_for_next, 1.5, blur, -0.5, 0)
-        if _has_qr(sharp):
-            return True
-        _, th = cv2.threshold(gray_for_next, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        if _has_qr(th):
-            return True
+            gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
+            if _try_decode(gray):
+                return True
+            h, w = gray.shape[:2]
+            if max(h, w) > 0 and max(h, w) < 1000:
+                scale = 1000.0 / max(h, w)
+                resized = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+                if _try_decode(resized):
+                    return True
+                gray_for_next = resized
+            else:
+                gray_for_next = gray
+            blur = cv2.GaussianBlur(gray_for_next, (0, 0), 3)
+            sharp = cv2.addWeighted(gray_for_next, 1.5, blur, -0.5, 0)
+            if _try_decode(sharp):
+                return True
+            _, th = cv2.threshold(gray_for_next, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            if _try_decode(th):
+                return True
     except Exception:
         pass
+
+    # 3. pyzbar fallback: restricted strictly to QRCODE symbol with non-empty data
     try:
-        from pyzbar.pyzbar import decode as zbar_decode
+        from pyzbar.pyzbar import decode as zbar_decode, ZBarSymbol
         from PIL import Image
         im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-        if zbar_decode(im):
-            return True
+        decoded = zbar_decode(im, symbols=[ZBarSymbol.QRCODE])
+        for d in (decoded or []):
+            if _has_nonempty_payload(getattr(d, "data", None)):
+                return True
     except Exception:
         pass
+
     return False
 def _get(o, key):
     if o is None:
@@ -137,10 +189,13 @@ def _try_delete_message(self, message, data, threadId, type):
         print(f"[antiqr] Lỗi khi xoá tin nhắn QR: {e}")
         return False
 def antiQRMessage(self, message, data, userId, threadId, type):
-    settings = read_settings(self.uid)
-    if threadId not in settings.get("antiQR", []):
+    settings = read_settings(self.uid) or {}
+    tid_s = str(threadId)
+    if not any(str(x) == tid_s for x in (settings.get("antiQR") or [])):
         return
-    mt = getattr(data, "msgType", "") or getattr(message, "msgType", "") or ""
+    mt = str(getattr(data, "msgType", "") or getattr(message, "msgType", "") or "").lower().strip()
+    if mt in _SKIP_MSG_TYPES:
+        return
     try:
         img_url = _extract_image_url(data)
     except Exception as e:
@@ -150,19 +205,20 @@ def antiQRMessage(self, message, data, userId, threadId, type):
     if not img_url:
         return
     try:
-        grInfo    = self.fetchGroupInfo(threadId).gridInfoMap.get(threadId, {})
-        adminIds  = grInfo.get("adminIds", [])
-        creatorId = grInfo.get("creatorId")
+        grInfo    = self.fetchGroupInfo(threadId).gridInfoMap.get(tid_s, {}) or self.fetchGroupInfo(threadId).gridInfoMap.get(threadId, {})
+        adminIds  = [str(x) for x in (grInfo.get("adminIds") or [])]
+        creatorId = str(grInfo.get("creatorId") or "")
     except Exception:
         adminIds  = []
-        creatorId = None
-    if userId == creatorId or userId in adminIds:
+        creatorId = ""
+    if str(userId) == creatorId or str(userId) in adminIds:
         return
     if admin_of_bot(self, threadId, userId):
         return
     try:
         img_url = img_url.replace("\\/", "/")
-        with urllib.request.urlopen(img_url, timeout=8) as resp:
+        req = urllib.request.Request(img_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
             img_bytes = resp.read()
     except Exception:
         return
@@ -200,8 +256,9 @@ def antiQRCommand(self, message, data, userId, threadId, type):
     c        = self.rawCommand
     parts    = message.text.strip().split()
     settings = read_settings(self.uid)
-    antiqr   = settings.setdefault("antiQR", [])
-    enabled  = threadId in antiqr
+    tid_s    = str(threadId)
+    antiqr   = [str(x) for x in (settings.get("antiQR") or [])]
+    enabled  = tid_s in antiqr
     if len(parts) < 2:
         enabled = not enabled
     else:
@@ -217,10 +274,11 @@ def antiQRCommand(self, message, data, userId, threadId, type):
                 color="yl", title="WARNING", userId=userId,
             )
             return
-    if enabled and threadId not in antiqr:
-        antiqr.append(threadId)
-    if not enabled and threadId in antiqr:
-        antiqr.remove(threadId)
+    if enabled and tid_s not in antiqr:
+        antiqr.append(tid_s)
+    if not enabled and tid_s in antiqr:
+        antiqr = [x for x in antiqr if x != tid_s]
+    settings["antiQR"] = antiqr
     write_settings(self.uid, settings)
     self.sendMessageStyle(
         f"AntiQR đã được {'bật' if enabled else 'tắt'}.",

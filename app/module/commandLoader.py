@@ -635,6 +635,9 @@ class commandHandles:
         conf = config.get(real_cmd, {})
         if not conf.get('status', command.get('status', True)):
             return False
+        _grp_off = (_settings.get('groupCommandsOff') or {}).get(str(threadId), [])
+        if isinstance(_grp_off, list) and real_cmd in _grp_off and self.permissionLevel(userId, threadId) < PermissionLevel.HIGH_ADMIN.value:
+            return False
         _maintenance = _settings.get('maintenance', [])
         if real_cmd in _maintenance:
             user_level_check = self.permissionLevel(userId, threadId)
