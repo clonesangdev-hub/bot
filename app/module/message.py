@@ -13,7 +13,7 @@ class MessageHelper:
         hex_color = color_map.get(style.value, "ffffff")
         title_key = {"gr": "SUCCESS", "r": "ERROR", "yl": "WARNING", "or": "IGNORE"}.get(style.value)
         title_size, body_size = 12, 11
-        bold_all = gc_all = gcv_all = italic_all = False
+        bold_all = gc_all = gcv_all = italic_all = mix_all = False
         display_title = title
         tag_parts = None
         mix_ranges = None
@@ -27,19 +27,24 @@ class MessageHelper:
             gc_all = _ts.get("gc_all", False)
             gcv_all = _ts.get("gcv_all", False)
             italic_all = _ts.get("italic_all", False)
+            mix_all = bool(_ts.get("mix_all", False))
         except Exception:
             pass
+        _style_mod = None
         try:
             from app.module.commandLoader import _import_style_safe
             _mod = _import_style_safe()
+            _style_mod = _mod
             if _mod is not None and title_key:
                 _info = _mod.get_title_style(self.uid, title_key)
                 display_title = _info.get("text") or title
-                if _info.get("mix"):
+                if _info.get("mix") or mix_all:
                     mix_ranges = list(_mod.build_mix_styles(
                         self.uid, display_title, start_cursor=0, size=title_size,
-                        bold=_info.get("bold", False), underline=_info.get("underline", False),
-                        strike=_info.get("strike", False), italic=_info.get("italic", False),
+                        bold=_info.get("bold", False) if _info.get("mix") else bold_all,
+                        underline=_info.get("underline", False) if _info.get("mix") else bool(gc_all or gcv_all),
+                        strike=_info.get("strike", False) if _info.get("mix") else gcv_all,
+                        italic=_info.get("italic", False) if _info.get("mix") else italic_all,
                     ))
                 else:
                     tag_parts = [_info.get("color") or f"c_{hex_color}"]
@@ -76,17 +81,29 @@ class MessageHelper:
             styles.append({"start": 0, "len": tl, "st": ",".join(tag_parts)})
         bl = _utf16(body)
         if bl > 0:
-            b_parts = []
-            if bold_all:
-                b_parts.append("b")
-            if gc_all or gcv_all:
-                b_parts.append("u")
-            if gcv_all:
-                b_parts.append("s")
-            if italic_all:
-                b_parts.append("i")
-            b_parts.append(f"f_{body_size}")
-            styles.append({"start": tl + 1, "len": bl, "st": ",".join(b_parts)})
+            body_mixed = False
+            if mix_all and _style_mod is not None:
+                try:
+                    styles.extend(list(_style_mod.build_mix_styles(
+                        self.uid, body, start_cursor=tl + 1, size=body_size,
+                        bold=bold_all, underline=bool(gc_all or gcv_all),
+                        strike=gcv_all, italic=italic_all,
+                    )))
+                    body_mixed = True
+                except Exception:
+                    body_mixed = False
+            if not body_mixed:
+                b_parts = []
+                if bold_all:
+                    b_parts.append("b")
+                if gc_all or gcv_all:
+                    b_parts.append("u")
+                if gcv_all:
+                    b_parts.append("s")
+                if italic_all:
+                    b_parts.append("i")
+                b_parts.append(f"f_{body_size}")
+                styles.append({"start": tl + 1, "len": bl, "st": ",".join(b_parts)})
         style_str = json.dumps({"styles": styles, "ver": 0})
         return full_text, style_str
     def sendSuccess(self, text: str, threadId, type, data=None, mention=None):

@@ -212,6 +212,12 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
         self.commands = loader(self, "src/command")
         initAdmin(self)
         doneRestart(self)
+        try:
+            if bool((read_settings(self.uid) or {}).get("autoAcceptFriend", False)):
+                from src.services.utils.im_core import initCheckFriendRequests
+                initCheckFriendRequests(self)
+        except Exception as _af_e:
+            print(f"[ERROR initCheckFriendRequests] {_af_e}")
         _start_hosting_maintenance()
     def set_prefix_live(self, new_prefix: str):
         self.prefix = new_prefix
@@ -245,6 +251,17 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
         try:
             groupId = str(getattr(EventData, "groupId", "") or "")
             _emit_ws("event", "ev", str(getattr(EventType, "name", EventType))[:24], self.uid, "", groupId, bool(groupId), "")
+            from api.app.event import GroupEventType
+            from src.command.antimanager.antiadd import is_antiadd_active, handle_antiadd_event
+            if EventType == GroupEventType.JOIN and groupId and is_antiadd_active(self.uid):
+                members = getattr(EventData, "updateMembers", []) or []
+                joined_ids = [
+                    str((m.get("id") if isinstance(m, dict) else getattr(m, "id", "")) or "")
+                    for m in members
+                ]
+                if str(self.uid) in joined_ids:
+                    handle_antiadd_event(self, groupId)
+                    return
             if groupId and self._is_bot_off(groupId):
                 return
             ZaloEventHandle(self, EventData, EventType)
@@ -258,7 +275,8 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
                 return
             if msgType == "chat.undo":
                 try:
-                    handle_recall(self, data, threadId, type)
+                    if not (self._is_group(type) and self._is_bot_off(threadId)):
+                        handle_recall(self, data, threadId, type)
                 except Exception as e:
                     print(f"[ERROR handle_recall] {e}")
                 return

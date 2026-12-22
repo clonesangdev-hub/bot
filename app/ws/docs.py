@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List
 
-DOC_VERSION = "2.0"
+DOC_VERSION = "2.1"
 
 _OPS_CATALOG: List[Dict[str, Any]] = [
     # --- CORE ---
@@ -34,9 +34,17 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "op": "status",
         "group": "core",
         "title": "Trạng thái hệ thống",
-        "description": "Lấy uptime, RAM, số WS clients, bots live/total, JSON store, keepalive, Turso.",
+        "description": "Lấy uptime, RAM, số WS clients, bots live/total, JSON store, keepalive, Turso (alias: system.status).",
         "params": {},
         "example": {"op": "status", "id": 2, "d": {}},
+    },
+    {
+        "op": "system.status",
+        "group": "core",
+        "title": "Trạng thái hệ thống (alias của status)",
+        "description": "Alias đầy đủ của op status — trả uptime, RAM, WS clients, bots live/total, store, keepalive và Turso.",
+        "params": {},
+        "example": {"op": "system.status", "id": 201, "d": {}},
     },
     {
         "op": "sub",
@@ -246,9 +254,9 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "op": "bot.style.update",
         "group": "features",
         "title": "Cập nhật style chữ bot",
-        "description": "Đổi cỡ chữ và cờ định dạng in đậm/gạch chân/gạch ngang/nghiêng/mix màu.",
+        "description": "Đổi titleFontSize (8..24), bodyFontSize (8..24) và các cờ định dạng: bold_all (in đậm), gc_all (gạch chân), gcv_all (gạch chân + gạch ngang), italic_all (in nghiêng), mix_all (mix màu cầu vồng cả tiêu đề & nội dung).",
         "params": {"titleFontSize": "int 8..24?", "bodyFontSize": "int 8..24?", "bold_all": "bool?", "gc_all": "bool?", "gcv_all": "bool?", "italic_all": "bool?", "mix_all": "bool?"},
-        "example": {"op": "bot.style.update", "id": 28, "d": {"bold_all": False, "titleFontSize": 12}},
+        "example": {"op": "bot.style.update", "id": 28, "d": {"titleFontSize": 14, "bodyFontSize": 12, "bold_all": True, "gcv_all": False, "mix_all": False}},
     },
 
     # --- GROUP ---
@@ -280,7 +288,7 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "op": "group.settings.update",
         "group": "group",
         "title": "Cập nhật anti/event/botOn nhóm",
-        "description": "Ghi trực tiếp botOn, events (9 key), anti (14 shield + antiBadWord + badWords + testMode).",
+        "description": "Ghi trực tiếp botOn, events (9 key), anti (13 anti list shields + antiBadWord + badWords + testMode = 15 lá chắn). Lưu ý: 15 lá chắn Anti chỉ hoạt động khi botOn=true.",
         "params": {"author_id": "string?", "groupId": "string?", "scopeAll": "bool?", "botOn": "bool?", "events": "object?", "anti": "object?", "compact": "bool?"},
         "example": {"op": "group.settings.update", "id": 32, "d": {"groupId": "<GROUP_ID>", "anti": {"antiUrl": True, "antiQR": True}, "compact": True}},
     },
@@ -288,7 +296,7 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "op": "group.anti.set",
         "group": "group",
         "title": "Bật/Tắt nhanh 1 hoặc nhiều lá chắn Anti",
-        "description": "Bật/tắt riêng antiUrl, antiQR, antiSpam, antiCard, antiForward, antiBot, antiBotV2, antiTag, antiPhoto, antiVoice, antiFile, antiNude, antiSetup, antiAdd, antiBadWord, testMode cho 1 box, nhiều groupIds, hoặc scopeAll.",
+        "description": "Bật/tắt riêng 15 lá chắn Anti theo Box (13 list shields: antiUrl, antiQR, antiSpam, antiCard, antiForward, antiBot, antiBotV2, antiTag, antiPhoto, antiVoice, antiFile, antiNude, antiSetup + antiBadWord + testMode). Chỉ chạy khi box đã bật lắng nghe (botOn=true). Lưu ý: antiAdd là cờ riêng từng acc Zalo qua features.toggle.",
         "params": {"author_id": "string?", "shield": "string?", "enabled": "bool?", "anti": "object?", "groupId": "string?", "groupIds": "string[]?", "scopeAll": "bool?"},
         "example": {"op": "group.anti.set", "id": 321, "d": {"groupId": "<GROUP_ID>", "shield": "antiUrl", "enabled": True}},
     },
@@ -335,16 +343,16 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
     {
         "op": "group.anti.toggle_all",
         "group": "group",
-        "title": "Bật/Tắt tất cả 14 lá chắn Anti",
-        "description": "Áp dụng nhanh cho 1 nhóm hoặc toàn bộ nhóm.",
+        "title": "Bật/Tắt tất cả 15 lá chắn Anti",
+        "description": "Áp dụng nhanh toàn bộ 15 lá chắn Anti theo nhóm (13 list + antiBadWord + testMode) cho 1 box hoặc toàn bộ box.",
         "params": {"groupId": "string?", "scopeAll": "bool?", "enabled": "bool"},
         "example": {"op": "group.anti.toggle_all", "id": 33, "d": {"groupId": "<GROUP_ID>", "enabled": False}},
     },
     {
         "op": "group.events.toggle_all",
         "group": "group",
-        "title": "Bật/Tắt tất cả 8 sự kiện nhóm",
-        "description": "Welcome/Leave/Kick/Block/Admin/Setting/Update/NewLink.",
+        "title": "Bật/Tắt tất cả 9 sự kiện nhóm",
+        "description": "Welcome/Leave/Kick/Block/Admin/Setting/Update/NewLink/JoinRequest.",
         "params": {"groupId": "string?", "scopeAll": "bool?", "enabled": "bool"},
         "example": {"op": "group.events.toggle_all", "id": 34, "d": {"groupId": "<GROUP_ID>", "enabled": False}},
     },
@@ -657,6 +665,14 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "example": {"op": "zalo.react", "id": 61, "d": {"threadId": "<TID>", "msgId": "<MID>", "cliMsgId": "<CID>", "icon": "/-heart"}},
     },
     {
+        "op": "zalo.icon",
+        "group": "icon",
+        "title": "Thả icon vào tin nhắn (alias của zalo.react)",
+        "description": "Alias đầy đủ của op zalo.react — hỗ trợ count 1..10, dùng đúng bot_id/author_id nếu truyền.",
+        "params": {"threadId": "string", "msgId": "string", "cliMsgId": "string", "icon": "string?", "count": "int 1..10?", "threadType": "GROUP|USER?"},
+        "example": {"op": "zalo.icon", "id": 611, "d": {"threadId": "<TID>", "msgId": "<MID>", "cliMsgId": "<CID>", "icon": "/-thanks"}},
+    },
+    {
         "op": "zalo.sticker",
         "group": "icon",
         "title": "Gửi sticker Zalo",
@@ -872,7 +888,7 @@ def build_api_docs(
                 {"method": "GET", "path": "/api/auth/me", "auth": False, "desc": "Kiểm tra trạng thái phiên đăng nhập hiện tại."},
                 {"method": "POST", "path": "/api/ws/connect", "auth": True, "desc": "1-shot handshake trả ws_url, trạng thái bot, qr_status."},
                 {"method": "GET", "path": "/api/docs", "auth": True, "desc": "Trả toàn bộ tài liệu API & code mẫu dạng JSON."},
-                {"method": "GET", "path": "/bg/preview", "auth": True, "desc": "Xem trước ảnh nền chung hiện tại (ETag cached)."},
+                {"method": "GET", "path": "/bg/preview", "auth": True, "desc": "Xem trước ảnh nền (chung hoặc riêng từng acc qua ?uid=<ZALO_UID>, ETag cached)."},
                 {"method": "WS", "path": "/ws", "auth": True, "desc": "Cổng WebSocket hợp nhất cho toàn bộ lệnh quản lý & realtime."},
             ],
             "auth_methods": [
@@ -913,6 +929,13 @@ def build_api_docs(
             "python": py_snippet,
             "curl": curl_snippet,
         },
+        "architecture_notes": [
+            "Cách ly tuyệt đối theo từng tài khoản Zalo: settings (Data-<uid>.json), ADV (adv_<uid>.json), ảnh nền (bg_<uid>.jpg), rep_react (<uid>), fping/stping (<uid>:<gid>), groups/members cache và WS client đều tách riêng (truyền author_id offline sẽ báo lỗi thay vì fallback sang acc khác).",
+            "15 lá chắn Anti theo Box (13 list + antiBadWord + testMode) và 9 thông báo sự kiện (bao gồm chống thu hồi chat.undo) chỉ chạy trên Box đã bật lắng nghe (botOn=true).",
+            "antiAdd là tính năng cấp tài khoản (bật/tắt qua features.toggle), luôn kiểm tra khi bot bị add vào nhóm mới (GroupEventType.JOIN) kể cả khi box đó chưa bật botOn.",
+            "antiQR chỉ xoá khi giải mã ra payload QR thật (zxing-cpp / OpenCV detectAndDecode / pyzbar QRCODE), không bao giờ xoá ảnh thường/lưới/card.",
+            "Điểm danh web (sangdev.online) giới hạn cứng 1 lần/ngày theo giờ Việt Nam (UTC+7) và tự đồng bộ lên Turso.",
+        ],
         "groups": {k: list(v) for k, v in api_groups.items()},
         "core_ops": sorted(str(x) for x in core_ops),
         "ops": list(_OPS_CATALOG),

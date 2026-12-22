@@ -98,6 +98,19 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
 .chatBubble.in{align-self:flex-start;background:#162032;border:1px solid #243249}
 .chatBubble.out{align-self:flex-end;background:#083029;border:1px solid #065f46}
 .chatMeta{font-size:10.5px;color:var(--mu);margin-bottom:2px}
+.pvCard{background:linear-gradient(180deg,#0a1220,#080f1a);border:1px solid #1e3a5f;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.pvHead{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--ac)}
+.pvChat{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.pvUser{align-self:flex-end;background:#1e3a5f;color:#e0f2fe;padding:6px 10px;border-radius:10px;font-size:12px;position:relative;max-width:80%}
+.pvReact{display:inline-flex;align-items:center;gap:3px;background:#0f172a;border:1px solid var(--bd);border-radius:999px;padding:1px 6px;font-size:11px;margin-left:6px}
+.pvBot{align-self:flex-start;background:#162032;border:1px solid #243249;padding:8px 11px;border-radius:10px;max-width:92%;line-height:1.45;word-break:break-word}
+.pvMention{color:#60a5fa;font-size:12px;font-weight:600;margin-bottom:2px}
+.pvTitle{display:inline-block;color:#15a85f}
+.pvBody{display:block;color:#e5e7eb;margin-top:2px}
+.pvBadges{display:flex;flex-wrap:wrap;gap:5px}
+.pvBadge{font-size:10.5px;padding:2px 7px;border-radius:999px;background:#0f172a;border:1px solid var(--bd);color:var(--mu)}
+.pvBadge.on{border-color:#065f46;color:#6ee7b7;background:#081c18}
+.pvBadge.warn{border-color:#92400e;color:#fde68a;background:#2f2207}
 .gate{position:fixed;inset:0;background:radial-gradient(circle at top,#111d33,#090d16 65%);display:flex;align-items:center;justify-content:center;padding:16px;z-index:99}
 .gateCard{width:100%;max-width:360px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:12px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .gateCard h2{font-size:18px;color:var(--tx);display:flex;align-items:center;gap:8px}
@@ -391,9 +404,8 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
           <div id="antiListenWarn" class="warnBanner" style="display:none">
             Box này chưa bật lắng nghe — toàn bộ 15 lá chắn Anti sẽ KHÔNG hoạt động cho tới khi bạn bật công tắc <b>"Lắng nghe Box này"</b> ở trên (hoặc gõ <code>,bot on</code> trong nhóm Zalo).
           </div>
-          <div class="swGrid" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr))">
+          <div class="swGrid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
             <div class="swCard" id="scDlAuto"><div class="swInfo"><span class="swTitle">Tự động tải Link</span><span class="swDesc">dlAuto TikTok, YT...</span></div><label class="sw"><input id="gfDlAuto" type="checkbox"><span></span></label></div>
-            <div class="swCard" id="scTestMode"><div class="swInfo"><span class="swTitle">Chống Thu Hồi</span><span class="swDesc">Đăng lại tin thu hồi</span></div><label class="sw"><input id="gfTestMode" type="checkbox"><span></span></label></div>
             <div class="swCard" id="scMuteAll"><div class="swInfo"><span class="swTitle">Khoá chat nhóm</span><span class="swDesc">isSlientAll</span></div><label class="sw"><input id="gfMuteAll" type="checkbox"><span></span></label></div>
           </div>
           <div class="row" style="justify-content:space-between">
@@ -474,12 +486,36 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
       <div class="card">
         <h3>Tính năng toàn cục (Riêng Acc này) <button id="btnFeatRefresh" class="sm">Tải lại</button></h3>
         <div id="globalFeatGrid" class="swGrid"></div>
-        <div class="mu" style="font-size:11.5px">Style chữ phản hồi bot:</div>
+        <div class="mu" style="font-size:11.5px">Style chữ phản hồi bot (kéo thanh trượt để xem mẫu thay đổi ngay):</div>
         <div id="styleGrid" class="swGrid"></div>
         <div class="row">
-          <span class="mu">Cỡ tiêu đề:</span><input id="stTitleSz" type="number" min="8" max="24" value="12" style="width:62px">
-          <span class="mu">Cỡ nội dung:</span><input id="stBodySz" type="number" min="8" max="24" value="12" style="width:62px">
+          <span class="mu">Cỡ tiêu đề:</span>
+          <input id="stTitleRange" type="range" min="8" max="24" value="12" style="width:95px">
+          <input id="stTitleSz" type="number" min="8" max="24" value="12" style="width:58px">
+          <span class="mu">Cỡ nội dung:</span>
+          <input id="stBodyRange" type="range" min="8" max="24" value="12" style="width:95px">
+          <input id="stBodySz" type="number" min="8" max="24" value="12" style="width:58px">
           <button id="btnSaveStyleSz" class="sm p">Lưu cỡ chữ</button>
+          <button id="btnResetStyle" class="sm">Mặc định (12/12)</button>
+        </div>
+        <div id="livePreviewCard" class="pvCard">
+          <div class="pvHead">
+            <span>MẪU THỬ TRỰC TIẾP (Live Preview)</span>
+            <span id="pvAcctMeta" class="mu">Acc: - • Prefix: ,</span>
+          </div>
+          <div class="pvChat">
+            <div class="pvUser">
+              <span id="pvUserCmd">,menu</span>
+              <span id="pvReactPill" class="pvReact" style="display:none">/-thanks</span>
+            </div>
+            <div class="pvBot">
+              <div class="pvMention">@Thành viên</div>
+              <div id="pvTitleText" class="pvTitle">SUCCESS</div>
+              <div id="pvBodyText" class="pvBody">Gõ ,menu để xem danh sách lệnh<br>Gõ ,help để xem hướng dẫn sử dụng bot</div>
+            </div>
+          </div>
+          <div id="pvBehaviorBadges" class="pvBadges"></div>
+          <div id="pvFeatureBadges" class="pvBadges"></div>
         </div>
         <div class="row">
           <button id="btnSysClearCache" class="sm">Xoá Cache / GC</button>
@@ -687,9 +723,12 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   const STYLE_DEFS = [
     ['bold_all','In đậm tất cả','bold_all'],
     ['gc_all','Gạch chân','gc_all'],
+    ['gcv_all','Gạch chân + ngang','gcv_all'],
     ['italic_all','In nghiêng','italic_all'],
-    ['mix_all','Mix màu chữ','mix_all']
+    ['mix_all','Mix màu chữ','mix_all (cầu vồng tiêu đề & nội dung)']
   ];
+  const MIX_HEX = ['#db342e','#f27806','#f7b503','#15a85f','#1a73e8','#9370f5'];
+  let curGlobalState = {}, curStyleState = {}, curAntiAddOn = false, curRepReactOn = false;
 
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"'`]/g, c => ({
@@ -1044,7 +1083,6 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     if ($('antiListenWarn')) $('antiListenWarn').style.display = g.botOn ? 'none' : 'block';
     $('gfBotOn').checked = !!g.botOn;
     $('gfDlAuto').checked = dlAutoSet.has(String(g.id)); setCardOn('scDlAuto', dlAutoSet.has(String(g.id)));
-    $('gfTestMode').checked = !!anti.testMode; setCardOn('scTestMode', anti.testMode);
     $('gfMuteAll').checked = !!muteAllMap[String(g.id)]; setCardOn('scMuteAll', muteAllMap[String(g.id)]);
     $('antiGrid').innerHTML = ANTI_DEFS.map(([k, t, d]) => swCardHtml(t, d, 'data-anti-key', k, !!anti[k])).join('');
     $('evGrid').innerHTML = EV_DEFS.map(([k, t, d]) => swCardHtml(t, d, 'data-ev-key', k, !!evs[k])).join('');
@@ -1154,20 +1192,102 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     });
   }
 
+  function colorizeMixHtml(text) {
+    let ci = 0;
+    return Array.from(String(text || '')).map(ch => {
+      if (ch === '\n') return '<br>';
+      if (!ch.trim()) return esc(ch);
+      const col = MIX_HEX[ci++ % MIX_HEX.length];
+      return `<span style="color:${col}">${esc(ch)}</span>`;
+    }).join('');
+  }
+
+  function renderGlobalPreview() {
+    if (!$('livePreviewCard')) return;
+    const aid = selBot();
+    const curB = botsCache.find(b => String(b.author_id || b.imei || '') === aid);
+    const pfx = (curB && curB.prefix) ? String(curB.prefix) : ',';
+    const bName = (curB && (curB.username || curB.author_id)) || 'Bot';
+    const tSz = Math.max(8, Math.min(24, parseInt(($('stTitleSz') && $('stTitleSz').value) || '12', 10) || 12));
+    const bSz = Math.max(8, Math.min(24, parseInt(($('stBodySz') && $('stBodySz').value) || '12', 10) || 12));
+    const bold = !!curStyleState.bold_all;
+    const gc = !!curStyleState.gc_all;
+    const gcv = !!curStyleState.gcv_all;
+    const italic = !!curStyleState.italic_all;
+    const mix = !!curStyleState.mix_all;
+
+    $('pvAcctMeta').textContent = `Acc: ${bName} • Prefix: ${pfx} • Tiêu đề ${tSz}px / Nội dung ${bSz}px`;
+    $('pvUserCmd').textContent = `${pfx}menu`;
+
+    const reactOn = curGlobalState.cmdAutoReact != null ? !!curGlobalState.cmdAutoReact : !!($('cmdReactOn') && $('cmdReactOn').checked);
+    const reactIcon = ($('cmdReactIcon') && $('cmdReactIcon').value.trim()) || '/-thanks';
+    const rPill = $('pvReactPill');
+    if (rPill) {
+      rPill.style.display = reactOn ? 'inline-flex' : 'none';
+      rPill.textContent = reactIcon;
+    }
+
+    const deco = [];
+    if (gc || gcv) deco.push('underline');
+    if (gcv) deco.push('line-through');
+    const cssDeco = deco.length ? deco.join(' ') : 'none';
+
+    const tEl = $('pvTitleText');
+    tEl.style.fontSize = tSz + 'px';
+    tEl.style.fontWeight = (bold || !italic) ? '700' : '400';
+    tEl.style.fontStyle = italic ? 'italic' : 'normal';
+    tEl.style.textDecoration = cssDeco;
+    tEl.style.color = mix ? '' : '#15a85f';
+    if (mix) tEl.innerHTML = colorizeMixHtml('SUCCESS');
+    else tEl.textContent = 'SUCCESS';
+
+    const bodyTxt = `Gõ ${pfx}menu để xem danh sách lệnh\nGõ ${pfx}help để xem hướng dẫn sử dụng bot`;
+    const bEl = $('pvBodyText');
+    bEl.style.fontSize = bSz + 'px';
+    bEl.style.fontWeight = bold ? '700' : '400';
+    bEl.style.fontStyle = italic ? 'italic' : 'normal';
+    bEl.style.textDecoration = cssDeco;
+    bEl.style.color = mix ? '' : '#e5e7eb';
+    if (mix) bEl.innerHTML = colorizeMixHtml(bodyTxt);
+    else bEl.innerHTML = esc(bodyTxt).replace(/\n/g, '<br>');
+
+    const ghostOn = !!curGlobalState.ghostStatus;
+    const undoOn = !!curGlobalState.undoMode;
+    $('pvBehaviorBadges').innerHTML =
+      `<span class="pvBadge ${ghostOn ? 'warn' : ''}">${ghostOn ? '⏱ Tự xoá sau 60s (Ghost BẬT)' : '⏱ Ghost: TẮT (giữ tin nhắn)'}</span>` +
+      `<span class="pvBadge ${undoOn ? 'on' : ''}">${undoOn ? '❤️ Thả tim thu hồi tin bot (Undo BẬT)' : '❤️ Undo thả tim: TẮT'}</span>`;
+
+    const privOff = !!curGlobalState.privateChatOff;
+    const autoFr = !!curGlobalState.autoAcceptFriend;
+    $('pvFeatureBadges').innerHTML =
+      `<span class="pvBadge ${privOff ? 'warn' : ''}">${privOff ? '🔒 Chat riêng: TẮT (chỉ rep nhóm)' : '💬 Chat riêng: BẬT'}</span>` +
+      `<span class="pvBadge ${autoFr ? 'on' : ''}">${autoFr ? '🤝 Tự kết bạn: BẬT' : '🤝 Tự kết bạn: TẮT'}</span>` +
+      `<span class="pvBadge ${curAntiAddOn ? 'warn' : ''}">${curAntiAddOn ? '🚪 AntiAdd: BẬT (tự rời khi bị add)' : '🚪 AntiAdd: TẮT'}</span>` +
+      `<span class="pvBadge ${curRepReactOn ? 'on' : ''}">${curRepReactOn ? '🎲 Rep-react: BẬT' : '🎲 Rep-react: TẮT'}</span>`;
+  }
+
   // --- FEATURES TAB ---
   function loadFeatures() {
     req('features.get', botArg()).then(r => {
       if (!r) return;
       const gs = r.globalSettings || {}, st = r.style || {};
+      curGlobalState = Object.assign({}, gs);
+      curStyleState = Object.assign({}, st);
+      curAntiAddOn = !!(r.antiAdd && r.antiAdd.enabled);
+      curRepReactOn = !!(r.repReact && r.repReact.enabled);
       $('globalFeatGrid').innerHTML = GLOBAL_FEATS.map(([k, t, d]) => {
-        const on = k === 'repReact' ? !!(r.repReact && r.repReact.enabled) : (k === 'antiAdd' ? !!(r.antiAdd && r.antiAdd.enabled) : !!gs[k]);
+        const on = k === 'repReact' ? curRepReactOn : (k === 'antiAdd' ? curAntiAddOn : !!gs[k]);
         return swCardHtml(t, d, 'data-feat', k, on);
       }).join('');
       $('styleGrid').innerHTML = STYLE_DEFS.map(([k, t, d]) => swCardHtml(t, d, 'data-style', k, !!st[k])).join('');
-      $('stTitleSz').value = st.titleFontSize || 12;
-      $('stBodySz').value = st.bodyFontSize || 12;
+      const ts = st.titleFontSize || 12, bs = st.bodyFontSize || 12;
+      $('stTitleSz').value = ts; if ($('stTitleRange')) $('stTitleRange').value = ts;
+      $('stBodySz').value = bs; if ($('stBodyRange')) $('stBodyRange').value = bs;
+      if ($('cmdReactIcon') && gs.cmdReactIcon) $('cmdReactIcon').value = gs.cmdReactIcon;
+      if ($('cmdReactOn')) { $('cmdReactOn').checked = !!gs.cmdAutoReact; setCardOn('scCmdReact', !!gs.cmdAutoReact); }
       dlAutoSet = new Set((r.dlAuto || []).map(String));
       if (r.antiThresholds) $('antiThVal').value = r.antiThresholds.kickThreshold || 7;
+      renderGlobalPreview();
       fOut('features.get (' + (r.author_id || '') + ')', {activeGroups: r.activeGroupsCount, commands: `${r.totalCommands - r.disabledCommandsCount}/${r.totalCommands}`, maintenance: (r.maintenance || []).length});
     });
   }
@@ -1373,6 +1493,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     multiSel.clear(); grpCache = []; cmdCache = []; boxCmdCache = [];
     if ($('tab-groups').classList.contains('active')) { loadFeaturesLight(); loadGroupListForFeat(false); }
     if ($('tab-features').classList.contains('active')) { loadFeatures(); loadCmds(); }
+    else { renderGlobalPreview(); }
   }
 
   // Static listeners (CSP nonce-safe, zero inline handlers)
@@ -1434,8 +1555,13 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   $('btnResetBg').addEventListener('click', () => req('bg.reset', botArg({scope: $('bgScope').value})).then(r => { out('bg.reset', r); loadBg(); }));
   $('btnLoadBg').addEventListener('click', loadBg);
   $('apiMasterBtn').addEventListener('click', () => req('api.config.update', {enabled: !apiEnabled}).then(renderApiCfg));
-  $('cmdReactOn').addEventListener('change', () => setCardOn('scCmdReact', $('cmdReactOn').checked));
-  $('btnSaveIconCfg').addEventListener('click', () => req('icon.settings.update', botArg({cmdAutoReact: $('cmdReactOn').checked, cmdReactIcon: $('cmdReactIcon').value})).then(r => out('icon.settings.update', r)));
+  $('cmdReactOn').addEventListener('change', () => {
+    curGlobalState.cmdAutoReact = $('cmdReactOn').checked;
+    setCardOn('scCmdReact', $('cmdReactOn').checked);
+    renderGlobalPreview();
+  });
+  $('cmdReactIcon').addEventListener('input', renderGlobalPreview);
+  $('btnSaveIconCfg').addEventListener('click', () => req('icon.settings.update', botArg({cmdAutoReact: $('cmdReactOn').checked, cmdReactIcon: $('cmdReactIcon').value})).then(r => { out('icon.settings.update', r); renderGlobalPreview(); }));
   $('btnSendIcon').addEventListener('click', () => req('zalo.react', botArg({threadId: $('rTid').value.trim(), msgId: $('rMid').value.trim(), cliMsgId: $('rCid').value.trim(), icon: $('rIcon').value.trim() || '/-heart'})).then(r => out('zalo.react', r)));
   $('liveBtn').addEventListener('click', () => { liveOn = !liveOn; $('liveBtn').textContent = liveOn ? 'Live: BẬT' : 'Live: TẮT'; $('liveBtn').className = liveOn ? 'g' : ''; req(liveOn ? 'sub' : 'unsub', {channels: ['msg', 'out', 'event']}); });
   $('btnLoadStore').addEventListener('click', () => req('data.list', {limit: 60}).then(r => { const f = $('feed'); f.innerHTML = ''; ((r && r.items) || []).reverse().forEach(pushFeed); }));
@@ -1520,7 +1646,6 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   });
   $('gfBotOn').addEventListener('change', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.bot.toggle', botArg({groupId: gid, enabled: $('gfBotOn').checked})).then(r => { const g = grpCache.find(x => String(x.id) === gid); if (g) g.botOn = $('gfBotOn').checked; renderGroupDropdown(); renderSelectedGroup(); gOut('group.bot.toggle', r); }); });
   $('gfDlAuto').addEventListener('change', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.dlauto.toggle', botArg({groupId: gid, enabled: $('gfDlAuto').checked})).then(r => { if ($('gfDlAuto').checked) dlAutoSet.add(gid); else dlAutoSet.delete(gid); setCardOn('scDlAuto', $('gfDlAuto').checked); gOut('group.dlauto.toggle', r); }); });
-  $('gfTestMode').addEventListener('change', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.anti.set', botArg({groupId: gid, shield: 'testMode', enabled: $('gfTestMode').checked})).then(r => { syncGrpFromResp(r); gOut('testMode', r); }); });
   $('gfMuteAll').addEventListener('change', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.mute.set', botArg({groupId: gid, action: $('gfMuteAll').checked ? 'mute_all' : 'unmute_all'})).then(r => { muteAllMap[gid] = $('gfMuteAll').checked; setCardOn('scMuteAll', $('gfMuteAll').checked); gOut('group.mute.set', r); }); });
   $('antiGrid').addEventListener('change', ev => {
     const inp = ev.target.closest('input[data-anti-key]'); if (!inp) return;
@@ -1567,14 +1692,53 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   $('btnFeatRefresh').addEventListener('click', loadFeatures);
   $('globalFeatGrid').addEventListener('change', ev => {
     const inp = ev.target.closest('input[data-feat]'); if (!inp) return;
-    req('features.toggle', botArg({feature: inp.dataset.feat, enabled: inp.checked})).then(r => { inp.closest('.swCard').classList.toggle('on', inp.checked); fOut('features.toggle', r); });
+    const fk = inp.dataset.feat, on = inp.checked;
+    if (fk === 'antiAdd') curAntiAddOn = on;
+    else if (fk === 'repReact') curRepReactOn = on;
+    else curGlobalState[fk] = on;
+    inp.closest('.swCard').classList.toggle('on', on);
+    renderGlobalPreview();
+    req('features.toggle', botArg({feature: fk, enabled: on})).then(r => { fOut('features.toggle', r); });
   });
   $('styleGrid').addEventListener('change', ev => {
     const inp = ev.target.closest('input[data-style]'); if (!inp) return;
-    const p = {}; p[inp.dataset.style] = inp.checked;
-    req('bot.style.update', botArg(p)).then(r => { inp.closest('.swCard').classList.toggle('on', inp.checked); fOut('bot.style.update', r); });
+    const sk = inp.dataset.style, on = inp.checked;
+    curStyleState[sk] = on;
+    inp.closest('.swCard').classList.toggle('on', on);
+    renderGlobalPreview();
+    const p = {}; p[sk] = on;
+    req('bot.style.update', botArg(p)).then(r => { fOut('bot.style.update', r); });
   });
-  $('btnSaveStyleSz').addEventListener('click', () => req('bot.style.update', botArg({titleFontSize: parseInt($('stTitleSz').value || '12', 10), bodyFontSize: parseInt($('stBodySz').value || '12', 10)})).then(r => fOut('style', r)));
+  $('stTitleRange').addEventListener('input', () => { $('stTitleSz').value = $('stTitleRange').value; renderGlobalPreview(); });
+  $('stTitleSz').addEventListener('input', () => {
+    const v = Math.max(8, Math.min(24, parseInt($('stTitleSz').value || '12', 10) || 12));
+    $('stTitleRange').value = v; renderGlobalPreview();
+  });
+  $('stBodyRange').addEventListener('input', () => { $('stBodySz').value = $('stBodyRange').value; renderGlobalPreview(); });
+  $('stBodySz').addEventListener('input', () => {
+    const v = Math.max(8, Math.min(24, parseInt($('stBodySz').value || '12', 10) || 12));
+    $('stBodyRange').value = v; renderGlobalPreview();
+  });
+  $('btnSaveStyleSz').addEventListener('click', () => {
+    const ts = Math.max(8, Math.min(24, parseInt($('stTitleSz').value || '12', 10) || 12));
+    const bs = Math.max(8, Math.min(24, parseInt($('stBodySz').value || '12', 10) || 12));
+    $('stTitleSz').value = ts; $('stTitleRange').value = ts;
+    $('stBodySz').value = bs; $('stBodyRange').value = bs;
+    curStyleState.titleFontSize = ts; curStyleState.bodyFontSize = bs;
+    renderGlobalPreview();
+    req('bot.style.update', botArg({titleFontSize: ts, bodyFontSize: bs})).then(r => fOut('style', r));
+  });
+  $('btnResetStyle').addEventListener('click', () => {
+    const payload = {titleFontSize: 12, bodyFontSize: 12, bold_all: false, gc_all: false, gcv_all: false, italic_all: false, mix_all: false};
+    curStyleState = Object.assign({}, payload);
+    $('stTitleSz').value = 12; $('stTitleRange').value = 12;
+    $('stBodySz').value = 12; $('stBodyRange').value = 12;
+    $('styleGrid').querySelectorAll('input[data-style]').forEach(inp => {
+      inp.checked = false; inp.closest('.swCard').classList.remove('on');
+    });
+    renderGlobalPreview();
+    req('bot.style.update', botArg(payload)).then(r => fOut('style.reset', r));
+  });
   $('btnSysClearCache').addEventListener('click', () => req('system.cache.clear', {}).then(r => fOut('system.cache.clear', r)));
   $('btnSysTursoPush').addEventListener('click', () => req('system.turso.sync', botArg({action: 'push'})).then(r => fOut('system.turso.sync', r)));
   $('btnSysHealth').addEventListener('click', () => req('system.health', {}).then(r => fOut('system.health', r)));

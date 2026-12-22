@@ -928,6 +928,15 @@ def handle_global_settings_update(hub, d: dict) -> Dict[str, Any]:
 
     new_settings = update_settings(uid, _mut)
 
+    if d.get("autoAcceptFriend") is True:
+        try:
+            af_client = _resolve_client_for_uid(hub, uid, strict=True)
+            if af_client is not None:
+                from src.services.utils.im_core import initCheckFriendRequests
+                initCheckFriendRequests(af_client)
+        except Exception:
+            pass
+
     new_prefix = None
     if isinstance(d.get("prefix"), str) and d["prefix"].strip():
         new_prefix = d["prefix"].strip()[:5]
