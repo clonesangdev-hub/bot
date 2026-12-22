@@ -199,6 +199,7 @@ class WSGateway:
         self._started_at = time.time()
         self._last_inbound_ts = time.time()
         self._last_status_pub = 0.0
+        self._detected_url = ""
         self._host = "0.0.0.0"
         self._port = 8080
         self._ws_token = os.environ.get("WS_TOKEN", "").strip()
@@ -207,7 +208,7 @@ class WSGateway:
         self._ka_state: Dict[str, Any] = {
             "enabled": False,
             "url": "",
-            "interval": 780,
+            "interval": 480,
             "count": 0,
             "skipped": 0,
             "last_ok": None,
@@ -416,8 +417,20 @@ class WSGateway:
         if not ws.closed:
             await ws.send_str(_dumps(obj))
 
+    def _maybe_capture_public_url(self, request: web.Request) -> None:
+        if self._detected_url:
+            return
+        if os.environ.get("KEEPALIVE_URL", "").strip() or os.environ.get("RENDER_EXTERNAL_URL", "").strip():
+            return
+        proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",", 1)[0].strip().lower()
+        host = (request.headers.get("X-Forwarded-Host") or request.host or "").split(",", 1)[0].strip().lower()
+        host_only = host.split(":", 1)[0]
+        if proto == "https" and host and host_only not in ("localhost", "127.0.0.1", "0.0.0.0"):
+            self._detected_url = f"https://{host}"
+
     async def _handle_index(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
+        self._maybe_capture_public_url(request)
         nonce = secrets.token_urlsafe(16)
         hdrs = {**_security_headers(nonce), "Cache-Control": "no-store"}
         if request.method == "HEAD":
@@ -439,6 +452,7 @@ class WSGateway:
 
     async def _handle_auth_login(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
+        self._maybe_capture_public_url(request)
         headers = {**_cors_headers(request), "Cache-Control": "no-store"}
         ip = ws_auth.get_client_ip(request)
         if ws_auth.is_rate_limited(ip):
@@ -527,6 +541,7 @@ class WSGateway:
     async def _handle_ws_connect(self, request: web.Request) -> web.Response:
         """Ultra-lightweight 1-shot POST handshake returning the WebSocket URL (protected)."""
         self._last_inbound_ts = time.time()
+        self._maybe_capture_public_url(request)
         headers = {**_cors_headers(request), "Cache-Control": "no-store"}
         body: Dict[str, Any] = {}
         if request.can_read_body:
@@ -597,7 +612,7 @@ class WSGateway:
         return resp
 
     async def _handle_health(self, request: web.Request) -> web.Response:
-        self._last_inbound_ts = time.time()
+        # Do NOT update _last_inbound_ts here so Render's internal health probes never suppress public keep-alive pings.
         headers = _cors_headers(request)
         if request.method == "HEAD":
             return web.Response(status=200, headers=headers)
@@ -630,6 +645,7 @@ class WSGateway:
 
     async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         self._last_inbound_ts = time.time()
+        self._maybe_capture_public_url(request)
         origin = (request.headers.get("Origin") or "").strip()
         if origin and not _is_origin_allowed(request, origin):
             return web.Response(status=403, text="forbidden_origin", headers=_security_headers())
@@ -1277,40 +1293,39 @@ class WSGateway:
         raise ValueError(f"Unknown op: {op}")
 
     async def _keepalive_loop(self) -> None:
-        target = (
-            os.environ.get("KEEPALIVE_URL", "").strip()
-            or os.environ.get("RENDER_EXTERNAL_URL", "").strip()
-        )
-        enabled = os.environ.get("KEEPALIVE_ENABLED", "1") != "0" and bool(target)
+        if os.environ.get("KEEPALIVE_ENABLED", "1") == "0":
+            self._ka_state.update({"enabled": False, "url": "", "last_error": "disabled"})
+            return
         try:
-            interval = max(60, int(os.environ.get("KEEPALIVE_INTERVAL", "540")))
+            interval = max(1, int(os.environ.get("KEEPALIVE_INTERVAL", "480")))
         except Exception:
-            interval = 540
-        url = target.rstrip("/") + "/health" if target else ""
+            interval = 480
         self._ka_state.update({
-            "enabled": enabled,
-            "url": url,
+            "enabled": True,
+            "url": "",
             "interval": interval,
             "last_status": None,
             "last_error": "",
         })
-        if not enabled:
-            return
         import aiohttp
         timeout = aiohttp.ClientTimeout(total=10)
+        ka_headers = {"User-Agent": "zbot-keepalive/1.0", "Cache-Control": "no-cache"}
         assert self._stop_async is not None
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(timeout=timeout, headers=ka_headers) as session:
             while not self._stop_async.is_set():
-                idle_for = time.time() - self._last_inbound_ts
-                if idle_for < (interval - 10):
-                    # Sleep ONLY the remaining time until idle reaches `interval` (never overshoot 15m).
-                    wait_s = max(15.0, interval - idle_for)
-                    self._ka_state["skipped"] = int(self._ka_state.get("skipped", 0)) + 1
+                target = (
+                    os.environ.get("KEEPALIVE_URL", "").strip()
+                    or os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+                    or self._detected_url
+                )
+                if not target:
                     try:
-                        await asyncio.wait_for(self._stop_async.wait(), timeout=wait_s)
+                        await asyncio.wait_for(self._stop_async.wait(), timeout=30)
                         break
                     except asyncio.TimeoutError:
                         continue
+                url = target.rstrip("/") + "/health?ka=1"
+                self._ka_state["url"] = url
                 try:
                     async with session.get(url) as resp:
                         self._ka_state["last_status"] = resp.status
@@ -1318,14 +1333,13 @@ class WSGateway:
                         self._ka_state["last_error"] = ""
                         self._ka_state["count"] = int(self._ka_state.get("count", 0)) + 1
                         self._ka_state["last_ts"] = int(time.time())
-                        if self._ka_state["last_ok"]:
-                            self._last_inbound_ts = time.time()
                 except Exception as e:
                     self._ka_state["last_ok"] = False
                     self._ka_state["last_error"] = str(e)[:120]
                     self._ka_state["last_ts"] = int(time.time())
+                wait_s = interval if self._ka_state.get("last_ok") else min(interval, 60)
                 try:
-                    await asyncio.wait_for(self._stop_async.wait(), timeout=interval if self._ka_state.get("last_ok") else 60)
+                    await asyncio.wait_for(self._stop_async.wait(), timeout=wait_s)
                     break
                 except asyncio.TimeoutError:
                     pass

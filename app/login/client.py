@@ -133,6 +133,14 @@ def main():
                         and not qr_manager.is_running()
                     ):
                         _, valid_now = _load_valid_items()
+                        if not valid_now and _turso_store.is_enabled():
+                            try:
+                                _t_retry = _turso_store.restore_all_to_disk()
+                                if _t_retry.get("restored", 0) > 0:
+                                    logger.info(f"[supervisor][Turso] Đã thử khôi phục lại {_t_retry['restored']} mục từ zbot_kv.")
+                                    _, valid_now = _load_valid_items()
+                            except Exception as _tre:
+                                logger.warning(f"[supervisor][Turso] retry restore lỗi: {_tre}")
                         alive_uids = get_alive_uids()
                         missing = [
                             it for it in valid_now
