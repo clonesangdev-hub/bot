@@ -192,7 +192,10 @@ def _reply_rich(self, data, threadId, type, parts, quote=True, userId=None):
             else:
                 return self.sendMessage(Message(text=full_text), threadId, type)
         except Exception:
-            return None
+            try:
+                return self.sendMessage(Message(text=full_text), threadId, type)
+            except Exception:
+                return None
 def load_command_config(uid: str) -> dict:
     path = f'data/config/bot/Data-{uid}.json'
     data = load_json(path, {'command': []})
@@ -424,7 +427,7 @@ class commandHandles:
                 pass
     def _sendCommandSuggestions(self, data, userId, threadId, type, raw_cmd, config):
         import difflib
-        all_names = set(config.keys())
+        all_names = set(config.keys()) | set(getattr(self, 'commands', {}).keys())
         alias_map = {}
         for name, conf in config.items():
             for a in conf.get('alias', []):
@@ -442,9 +445,6 @@ class commandHandles:
             if real not in real_names:
                 real_names.append(real)
         real_names = real_names[:6]
-        if not real_names:
-            self._sendCommandHint(data, userId, threadId, type)
-            return
         try:
             _sm_w = _import_style_safe()
             if _sm_w is None:
@@ -457,6 +457,14 @@ class commandHandles:
         except Exception:
             _title_warn = 'WARNING\n'
             _tag_w = 'c_f7b503+b'
+        if not real_names:
+            parts = [
+                (_title_warn, _tag_w),
+                (f'Không tìm thấy lệnh "{raw_cmd}"\n', 'f_12'),
+                (f'Gõ {self.prefix}menu để xem danh sách lệnh.', 'f_12'),
+            ]
+            _reply_rich(self, data, threadId, type, parts)
+            return
         parts = [(_title_warn, _tag_w), (f'Không tìm thấy lệnh "{raw_cmd}"\n', 'f_12'), ('Có phải bạn muốn dùng:\n\n', 'f_12')]
         for name in real_names:
             conf = config.get(name, {})
