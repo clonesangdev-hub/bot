@@ -2,6 +2,7 @@ from __future__ import annotations
 import math
 import os
 import textwrap
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Optional, Dict, Tuple
 import numpy as np
@@ -10,9 +11,50 @@ GRID_COLS = 4
 MAX_ROWS_PER_PAGE = 3
 MAX_PER_PAGE = GRID_COLS * MAX_ROWS_PER_PAGE
 SUPERSAMPLE = 1
+_LOW_MEM = bool(os.environ.get("RENDER") or os.environ.get("LOW_MEM_MODE") == "1")
+try:
+    _MENU_SCALE = float(os.environ.get("MENU_SCALE", "0.5"))
+except Exception:
+    _MENU_SCALE = 0.5
+_MENU_SCALE = max(0.35, min(1.0, _MENU_SCALE))
 _FONT_CACHE: Dict = {}
 _FONT_FILE_CACHE: Dict[str, Optional[str]] = {}
+_MASK_CACHE: "OrderedDict[tuple, Image.Image]" = OrderedDict()
+_BORDER_CACHE: "OrderedDict[tuple, Image.Image]" = OrderedDict()
+_SHADOW_CACHE: "OrderedDict[tuple, Image.Image]" = OrderedDict()
+_BG_CANVAS_CACHE: "OrderedDict[tuple, tuple[Image.Image, Image.Image]]" = OrderedDict()
+_MASK_CACHE_MAX = 32
+_BORDER_CACHE_MAX = 32
+_SHADOW_CACHE_MAX = 32
+_BG_CACHE_MAX = 8
 _WARNED_FALLBACK = False
+
+
+def _lru_get(cache: OrderedDict, key: tuple):
+    val = cache.get(key)
+    if val is not None:
+        cache.move_to_end(key)
+    return val
+
+
+def _lru_set(cache: OrderedDict, key: tuple, value, max_len: int) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > max_len:
+        cache.popitem(last=False)
+
+
+def _fast_blur(img: Image.Image, radius: float) -> Image.Image:
+    if radius <= 0.1:
+        return img
+    if radius >= 6:
+        scale = min(4, max(2, int(radius // 5)))
+        w, h = img.size
+        sw, sh = max(1, w // scale), max(1, h // scale)
+        small = img.resize((sw, sh), Image.BILINEAR)
+        small = small.filter(ImageFilter.GaussianBlur(radius=max(0.5, radius / scale)))
+        return small.resize((w, h), Image.BILINEAR)
+    return img.filter(ImageFilter.GaussianBlur(radius=radius))
 def _project_root() -> str:
     here = os.path.abspath(os.path.dirname(__file__))
     cur = here
@@ -46,11 +88,11 @@ _BG_IMAGE_FILENAMES = [
     "bg.jpg", "bg.jpeg", "bg.png",
 ]
 _BG_IMAGE_CACHE: Dict[str, Optional[str]] = {}
-def _cover_image_to_size(photo: Image.Image, w: int, h: int) -> Image.Image:
+def _cover_image_to_size(photo: Image.Image, w: int, h: int, resample=Image.BILINEAR) -> Image.Image:
     ow, oh = photo.size
     scale = max(w / max(ow, 1), h / max(oh, 1))
     new_w, new_h = max(1, round(ow * scale)), max(1, round(oh * scale))
-    resized = photo.resize((new_w, new_h), Image.LANCZOS)
+    resized = photo.resize((new_w, new_h), resample)
     left = (new_w - w) // 2
     top = (new_h - h) // 2
     return resized.crop((left, top, left + w, top + h))
@@ -370,23 +412,38 @@ def _radial_blob(radius: int, color: tuple, blur: int) -> Image.Image:
     dr.ellipse((pad, pad, pad + radius * 2, pad + radius * 2), fill=color)
     im = im.filter(ImageFilter.GaussianBlur(blur))
     return im, pad
-def _rounded_mask(size: tuple[int, int], radius: int, aa: int = 4) -> Image.Image:
+def _rounded_mask(size: tuple[int, int], radius: int, aa: int = 2) -> Image.Image:
     w, h = size
-    big = Image.new("L", (max(1, w * aa), max(1, h * aa)), 0)
+    key = (w, h, int(radius), int(aa))
+    cached = _lru_get(_MASK_CACHE, key)
+    if cached is not None:
+        return cached
+    aa_eff = max(1, int(aa))
+    big = Image.new("L", (max(1, w * aa_eff), max(1, h * aa_eff)), 0)
     dr = ImageDraw.Draw(big)
-    dr.rounded_rectangle((0, 0, w * aa - 1, h * aa - 1), radius=radius * aa, fill=255)
-    return big.resize((w, h), Image.LANCZOS)
+    dr.rounded_rectangle((0, 0, w * aa_eff - 1, h * aa_eff - 1), radius=radius * aa_eff, fill=255)
+    mask = big if aa_eff == 1 else big.resize((w, h), Image.BILINEAR)
+    _lru_set(_MASK_CACHE, key, mask, _MASK_CACHE_MAX)
+    return mask
 def _smooth_rounded_border(size: tuple[int, int], radius: int, outline_color: tuple,
-                            width: int, aa: int = 4) -> Image.Image:
+                            width: int, aa: int = 2) -> Image.Image:
     w, h = size
-    bw, bh = max(1, w * aa), max(1, h * aa)
+    col_key = tuple(int(c) for c in outline_color)
+    key = (w, h, int(radius), col_key, int(width), int(aa))
+    cached = _lru_get(_BORDER_CACHE, key)
+    if cached is not None:
+        return cached
+    aa_eff = max(1, int(aa))
+    bw, bh = max(1, w * aa_eff), max(1, h * aa_eff)
     big = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
-    big_width = max(1, int(round(width * aa)))
+    big_width = max(1, int(round(width * aa_eff)))
     ImageDraw.Draw(big).rounded_rectangle(
         (big_width / 2, big_width / 2, bw - 1 - big_width / 2, bh - 1 - big_width / 2),
-        radius=max(0, radius * aa - big_width // 2), outline=outline_color, width=big_width,
+        radius=max(0, radius * aa_eff - big_width // 2), outline=outline_color, width=big_width,
     )
-    return big.resize((w, h), Image.LANCZOS)
+    img = big if aa_eff == 1 else big.resize((w, h), Image.BILINEAR)
+    _lru_set(_BORDER_CACHE, key, img, _BORDER_CACHE_MAX)
+    return img
 def _asym_rounded_mask(size: tuple[int, int], r_sharp_corner: int, r_round: int) -> Image.Image:
     w, h = size
     mask = Image.new("L", (w, h), 255)
@@ -466,12 +523,30 @@ class MenuConfig:
     desc_size: int = 42
     badge_size: int = 40
     blur_bg_for_glass: int = 3
+
+
+def _scaled_menu_config(scale: float) -> MenuConfig:
+    base = MenuConfig()
+    if abs(scale - 1.0) < 1e-3:
+        return base
+    kwargs = {}
+    for k, v in base.__dict__.items():
+        if k == "blur_bg_for_glass":
+            kwargs[k] = max(2, int(round(v)))
+        elif isinstance(v, int):
+            kwargs[k] = max(1, int(round(v * scale)))
+        else:
+            kwargs[k] = v
+    return MenuConfig(**kwargs)
+
+
 class MenuRenderer:
     def __init__(self, theme: MenuTheme, config: Optional[MenuConfig] = None,
                  custom_bg_path: Optional[str] = None):
         self.theme = theme
-        self.cfg = config or MenuConfig()
+        self.cfg = config or _scaled_menu_config(_MENU_SCALE)
         self.ss = SUPERSAMPLE
+        self.scale = _MENU_SCALE if config is None else (self.cfg.width / 3360.0)
         self.custom_bg_path = custom_bg_path
     def compute_size(self, n_items: int) -> tuple[int, int]:
         cfg = self.cfg
@@ -480,59 +555,90 @@ class MenuRenderer:
         grid_h = rows * cfg.row_card_h + (rows - 1) * cfg.row_gap
         height = cfg.header_top_pad + cfg.header_h + grid_h + cfg.bottom_margin
         return cfg.width, height
-    def draw_background(self, size: tuple[int, int]) -> Image.Image:
+    def _build_bg_and_blurred(self, size: tuple[int, int], blur_r: float) -> tuple[Image.Image, Image.Image]:
         w, h = size
         theme = self.theme
         bg_path = self.custom_bg_path or _find_local_bg_image_path()
+        bg_mtime = 0.0
         if bg_path and os.path.exists(bg_path):
             try:
-                photo = Image.open(bg_path).convert("RGB")
-                photo = _cover_image_to_size(photo, w, h)
-                photo = photo.filter(ImageFilter.GaussianBlur(radius=4))
-                arr = np.asarray(photo).astype(np.float32)
-                yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-                X = xx / max(w - 1, 1)
-                Y = yy / max(h - 1, 1)
+                bg_mtime = os.path.getmtime(bg_path)
+            except OSError:
+                bg_mtime = 0.0
+        else:
+            bg_path = ""
+        cache_key = (theme.name, w, h, bg_path, bg_mtime, int(round(blur_r)))
+        cached = _lru_get(_BG_CANVAS_CACHE, cache_key)
+        if cached is not None:
+            return cached[0].copy(), cached[1]
+        canvas = None
+        if bg_path:
+            try:
+                with Image.open(bg_path) as raw:
+                    photo = raw.convert("RGB")
+                photo = _cover_image_to_size(photo, w, h, resample=Image.BILINEAR)
+                bw, bh = max(64, w // 2), max(64, h // 2)
+                small = photo.resize((bw, bh), Image.BILINEAR).filter(ImageFilter.GaussianBlur(radius=2.0))
+                photo = small.resize((w, h), Image.BILINEAR)
+                sw, sh = max(48, w // 4), max(48, h // 4)
+                yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
+                X = xx / max(sw - 1, 1)
+                Y = yy / max(sh - 1, 1)
                 cx0, cy0 = 0.5, 0.42
                 dist_v = ((X - cx0) * 1.05) ** 2 + ((Y - cy0) * 1.15) ** 2
-                vign = np.clip(dist_v * 0.30 + 0.34, 0.0, 0.65).astype(np.float32)
-                dark = np.array((6, 6, 12), dtype=np.float32)
-                arr = arr + (dark[None, None, :] - arr) * vign[:, :, None]
-                arr = np.clip(arr, 0, 255).astype(np.uint8)
-                return Image.fromarray(arr, mode="RGB").convert("RGBA")
+                vign_s = np.clip(dist_v * 0.30 + 0.34, 0.0, 0.65).astype(np.float32)
+                vign_rgb = np.clip((1.0 - vign_s) * 255.0, 0, 255).astype(np.uint8)
+                vign_img = Image.fromarray(vign_rgb, mode="L").resize((w, h), Image.BILINEAR).convert("RGB")
+                dark_rgb = Image.new("RGB", (w, h), (6, 6, 12))
+                inv_mask = ImageOps.invert(vign_img.convert("L"))
+                photo.paste(dark_rgb, (0, 0), inv_mask)
+                canvas = photo.convert("RGBA")
             except Exception:
-                pass
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        X = xx / max(w - 1, 1)
-        Y = yy / max(h - 1, 1)
-        t = np.clip(X, 0.0, 1.0)
-        stops = theme.gradient_stops
-        out = np.zeros((h, w, 3), dtype=np.float32)
-        for i in range(len(stops) - 1):
-            t0, c0 = stops[i]
-            t1, c1 = stops[i + 1]
-            c0 = np.array(c0, dtype=np.float32)
-            c1 = np.array(c1, dtype=np.float32)
-            seg = (t >= t0) & (t <= t1 if i == len(stops) - 2 else t < t1)
-            local_t = np.clip((t[seg] - t0) / max(t1 - t0, 1e-6), 0.0, 1.0)
-            local_t = local_t * local_t * (3 - 2 * local_t)
-            out[seg] = c0[None, :] + (c1 - c0)[None, :] * local_t[:, None]
-        for blob in theme.blobs:
-            cx, cy = blob.dx * w, blob.dy * h
-            r = blob.r * w
-            dist2 = ((xx - cx) / r) ** 2 + ((yy - cy) / r) ** 2
-            falloff = np.exp(-dist2 * 1.15).astype(np.float32)
-            strength = 0.34
-            color = np.array(blob.color, dtype=np.float32)
-            add = falloff[:, :, None] * strength
-            out = out + (color[None, None, :] - out) * add
-        cx0, cy0 = 0.5, 0.42
-        dist_v = ((X - cx0) * 1.05) ** 2 + ((Y - cy0) * 1.15) ** 2
-        vign = np.clip(dist_v * 0.30, 0.0, 0.30).astype(np.float32)
-        dark = np.array((8, 7, 18), dtype=np.float32)
-        out = out + (dark[None, None, :] - out) * vign[:, :, None]
-        out = np.clip(out, 0, 255).astype(np.uint8)
-        return Image.fromarray(out, mode="RGB").convert("RGBA")
+                canvas = None
+        if canvas is None:
+            sw, sh = max(64, w // 4), max(64, h // 4)
+            yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
+            X = xx / max(sw - 1, 1)
+            Y = yy / max(sh - 1, 1)
+            t = np.clip(X, 0.0, 1.0)
+            stops = theme.gradient_stops
+            out = np.zeros((sh, sw, 3), dtype=np.float32)
+            for i in range(len(stops) - 1):
+                t0, c0 = stops[i]
+                t1, c1 = stops[i + 1]
+                c0 = np.array(c0, dtype=np.float32)
+                c1 = np.array(c1, dtype=np.float32)
+                seg = (t >= t0) & (t <= t1 if i == len(stops) - 2 else t < t1)
+                local_t = np.clip((t[seg] - t0) / max(t1 - t0, 1e-6), 0.0, 1.0)
+                local_t = local_t * local_t * (3 - 2 * local_t)
+                out[seg] = c0[None, :] + (c1 - c0)[None, :] * local_t[:, None]
+            for blob in theme.blobs:
+                cx, cy = blob.dx * sw, blob.dy * sh
+                r = blob.r * sw
+                dist2 = ((xx - cx) / max(r, 1e-3)) ** 2 + ((yy - cy) / max(r, 1e-3)) ** 2
+                falloff = np.exp(-dist2 * 1.15).astype(np.float32)
+                strength = 0.34
+                color = np.array(blob.color, dtype=np.float32)
+                add = falloff[:, :, None] * strength
+                out = out + (color[None, None, :] - out) * add
+            cx0, cy0 = 0.5, 0.42
+            dist_v = ((X - cx0) * 1.05) ** 2 + ((Y - cy0) * 1.15) ** 2
+            vign = np.clip(dist_v * 0.30, 0.0, 0.30).astype(np.float32)
+            dark = np.array((8, 7, 18), dtype=np.float32)
+            out = out + (dark[None, None, :] - out) * vign[:, :, None]
+            out = np.clip(out, 0, 255).astype(np.uint8)
+            small_rgb = Image.fromarray(out, mode="RGB")
+            canvas = small_rgb.resize((w, h), Image.BILINEAR).convert("RGBA")
+        bw, bh = max(64, w // 2), max(64, h // 2)
+        blur_small = canvas.convert("RGB").resize((bw, bh), Image.BILINEAR).filter(
+            ImageFilter.GaussianBlur(radius=max(1.0, float(blur_r) / 2.0))
+        )
+        blurred_bg = blur_small.resize((w, h), Image.BILINEAR).convert("RGBA")
+        _lru_set(_BG_CANVAS_CACHE, cache_key, (canvas, blurred_bg), _BG_CACHE_MAX)
+        return canvas.copy(), blurred_bg
+    def draw_background(self, size: tuple[int, int]) -> Image.Image:
+        canvas, _ = self._build_bg_and_blurred(size, self.cfg.blur_bg_for_glass)
+        return canvas
     def draw_header(self, canvas: Image.Image, title: str, subtitle: str, top_y: int) -> int:
         w = canvas.width
         draw = ImageDraw.Draw(canvas)
@@ -541,18 +647,22 @@ class MenuRenderer:
         title = title.upper()
         tw = draw.textlength(title, font=title_font)
         size = self.cfg.title_size
-        while tw > w * 0.86 and size > 40:
-            size -= 4
+        min_title = max(20, int(round(40 * self.scale)))
+        step = max(2, int(round(4 * self.scale)))
+        while tw > w * 0.86 and size > min_title:
+            size -= step
             title_font = _ascii_font(size)
             tw = draw.textlength(title, font=title_font)
         tx = (w - tw) / 2
-        draw.text((tx + 2, top_y + 4), title, font=title_font, fill=(0, 0, 0, 60))
+        off_x = max(1, int(round(2 * self.scale)))
+        off_y = max(2, int(round(4 * self.scale)))
+        draw.text((tx + off_x, top_y + off_y), title, font=title_font, fill=(0, 0, 0, 60))
         draw.text((tx, top_y), title, font=title_font, fill=self.theme.title_color,
-                   stroke_width=max(1, int(2 * self.ss)), stroke_fill=self.theme.title_color)
-        sub_y = top_y + size + 18
+                   stroke_width=max(1, int(round(2 * self.ss * self.scale))), stroke_fill=self.theme.title_color)
+        sub_y = top_y + size + max(8, int(round(18 * self.scale)))
         sw = draw.textlength(subtitle, font=sub_font)
         draw.text(((w - sw) / 2, sub_y), subtitle, font=sub_font, fill=self.theme.subtitle_color)
-        return sub_y + self.cfg.subtitle_size + 40
+        return sub_y + self.cfg.subtitle_size + max(18, int(round(40 * self.scale)))
     def draw_page_badge(self, canvas: Image.Image, blurred_bg: Image.Image, page: int, top_y: int) -> None:
         w = canvas.width
         cfg = self.cfg
@@ -567,19 +677,19 @@ class MenuRenderer:
         box_w = max(box_h, int(tw) + pad_x * 2)
         x1 = w - cfg.margin_x
         x0 = x1 - box_w
-        y0 = max(20, int(top_y * 0.14))
+        y0 = max(10, int(top_y * 0.14))
         r_round = box_h // 2
         bmask = _rounded_mask((box_w, box_h), r_round)
         region = blurred_bg.crop((x0, y0, x0 + box_w, y0 + box_h)).convert("RGBA")
         canvas.paste(region, (x0, y0), bmask)
-        ring_w = max(2, int(2 * self.ss))
+        ring_w = max(1, int(round(2 * self.ss * self.scale)))
         border_img = _smooth_rounded_border((box_w, box_h), r_round, (255, 255, 255, 90), ring_w)
         canvas.alpha_composite(border_img, (x0, y0))
         tx = x0 + (box_w - tw) / 2
-        ty = y0 + pad_y - int(1 * self.ss)
-        draw.text((tx + 2, ty + 3), text, font=font, fill=(0, 0, 0, 40))
+        ty = y0 + pad_y - max(1, int(round(1 * self.ss * self.scale)))
+        draw.text((tx + 1, ty + 2), text, font=font, fill=(0, 0, 0, 40))
         draw.text((tx, ty), text, font=font, fill=(215, 215, 210, 195),
-                   stroke_width=max(2, int(3 * self.ss)), stroke_fill=(215, 215, 210, 195))
+                   stroke_width=max(1, int(round(3 * self.ss * self.scale))), stroke_fill=(215, 215, 210, 195))
     def draw_card(
         self,
         canvas: Image.Image,
@@ -593,18 +703,23 @@ class MenuRenderer:
         w, h = x1 - x0, y1 - y0
         cfg = self.cfg
         r_round = cfg.card_radius
-        shadow_mask = _rounded_mask((w, h), r_round)
-        shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        shadow.paste((0, 0, 0, self.theme.shadow_alpha), (0, 0), shadow_mask)
-        shadow = shadow.filter(ImageFilter.GaussianBlur(self.theme.shadow_blur * self.ss))
-        canvas.alpha_composite(shadow, (x0, y0 + int(9 * self.ss)))
+        blur_rad = max(2, int(round(self.theme.shadow_blur * self.ss * self.scale)))
+        shadow_key = (w, h, r_round, int(self.theme.shadow_alpha), blur_rad)
+        shadow = _lru_get(_SHADOW_CACHE, shadow_key)
+        if shadow is None:
+            shadow_mask = _rounded_mask((w, h), r_round)
+            shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            shadow.paste((0, 0, 0, self.theme.shadow_alpha), (0, 0), shadow_mask)
+            shadow = _fast_blur(shadow, blur_rad)
+            _lru_set(_SHADOW_CACHE, shadow_key, shadow, _SHADOW_CACHE_MAX)
+        canvas.alpha_composite(shadow, (x0, y0 + max(3, int(round(9 * self.ss * self.scale)))))
         glass = blurred_bg.crop((x0, y0, x1, y1)).convert("RGBA")
         tint_rgba = self.theme.card_tint_top
         tgrad = Image.new("RGBA", (w, h), tint_rgba)
         card_rgba = Image.alpha_composite(glass, tgrad)
         mask = _rounded_mask((w, h), r_round)
         canvas.paste(card_rgba, (x0, y0), mask)
-        border_w = max(1, int(2 * self.ss))
+        border_w = max(1, int(round(2 * self.ss * self.scale)))
         border = _smooth_rounded_border((w, h), r_round, self.theme.card_border, border_w)
         canvas.alpha_composite(border, (x0, y0))
         draw = ImageDraw.Draw(canvas)
@@ -612,10 +727,10 @@ class MenuRenderer:
         name_font = _ascii_font(cfg.name_size)
         desc_font = _ascii_font(cfg.desc_size)
         draw.text((x0 + pad, y0 + pad), name, font=name_font, fill=self.theme.name_color,
-                   stroke_width=max(1, int(1.4 * self.ss)), stroke_fill=self.theme.name_color)
+                   stroke_width=max(1, int(round(1.4 * self.ss * self.scale))), stroke_fill=self.theme.name_color)
         desc_max_w = w - pad * 2
         lines = _text_wrap(description, desc_font, desc_max_w)[:3]
-        ly = y0 + pad + cfg.name_size + 16
+        ly = y0 + pad + cfg.name_size + max(6, int(round(16 * self.scale)))
         line_gap = int(cfg.desc_size * 1.55)
         for line in lines:
             draw.text((x0 + pad, ly), line, font=desc_font, fill=self.theme.desc_color)
@@ -631,19 +746,17 @@ class MenuRenderer:
         bbw, bbh = bx1 - bx0, by1 - by0
         brad = bbh // 2
         glass_badge = blurred_bg.crop((bx0, by0, bx1, by1)).convert("RGBA")
-        badge_rgba = glass_badge
-        pill_mask = Image.new("L", (bbw, bbh), 0)
-        ImageDraw.Draw(pill_mask).rounded_rectangle((0, 0, bbw - 1, bbh - 1), radius=brad, fill=255)
-        canvas.paste(badge_rgba, (bx0, by0), pill_mask)
+        pill_mask = _rounded_mask((bbw, bbh), brad, aa=1)
+        canvas.paste(glass_badge, (bx0, by0), pill_mask)
         border_layer = _smooth_rounded_border((bbw, bbh), brad, (*color[:3], 190),
-                                               max(2, int(1.5 * self.ss)))
+                                               max(1, int(round(1.5 * self.ss * self.scale))))
         canvas.alpha_composite(border_layer, (bx0, by0))
         draw = ImageDraw.Draw(canvas)
-        draw.text((bx0 + bpad_x, by0 + bpad_y - int(1 * self.ss)), label, font=badge_font, fill=color)
+        draw.text((bx0 + bpad_x, by0 + bpad_y - max(0, int(round(1 * self.ss * self.scale)))), label, font=badge_font, fill=color)
     def draw_footer(self, canvas: Image.Image, prefix: str, page: int, total_page: int, y: int) -> None:
         w = canvas.width
         draw = ImageDraw.Draw(canvas)
-        font = _ascii_font(26)
+        font = _ascii_font(max(12, int(round(26 * self.scale))))
         text = f"Gõ {prefix}help <lệnh> để xem chi tiết   •   Trang {page}/{total_page}"
         tw = draw.textlength(text, font=font)
         draw.text(((w - tw) / 2, y), text, font=font, fill=self.theme.footer_color)
@@ -660,19 +773,17 @@ class MenuRenderer:
         base_w, base_h = self.compute_size(len(items))
         ss = self.ss
         W, H = base_w * ss, base_h * ss
-        scfg = MenuConfig(**{**cfg.__dict__, **{
+        scfg = cfg if ss == 1 else MenuConfig(**{**cfg.__dict__, **{
             k: v * ss if isinstance(v, int) else v for k, v in cfg.__dict__.items()
         }})
         self.cfg = scfg
-        canvas = self.draw_background((W, H))
-        blurred_bg = canvas.filter(ImageFilter.GaussianBlur(scfg.blur_bg_for_glass))
+        canvas, blurred_bg = self._build_bg_and_blurred((W, H), scfg.blur_bg_for_glass)
         cursor_y = scfg.header_top_pad
         header_start_y = cursor_y
         cursor_y = self.draw_header(canvas, title, subtitle, cursor_y)
         self.draw_page_badge(canvas, blurred_bg, page, header_start_y)
         n = len(items)
         cols = GRID_COLS
-        rows = max(1, math.ceil(n / cols))
         grid_x0 = scfg.margin_x
         grid_w = W - scfg.margin_x * 2
         card_w = (grid_w - (cols - 1) * scfg.col_gap) // cols
@@ -687,7 +798,9 @@ class MenuRenderer:
             badge = badge_for_item(item)
             self.draw_card(canvas, blurred_bg, (int(x0), int(y0), int(x1), int(y1)), name, desc, badge)
         self.cfg = cfg
-        final = canvas.convert("RGB").resize((base_w, base_h), Image.LANCZOS)
+        final = canvas.convert("RGB")
+        if final.size != (base_w, base_h):
+            final = final.resize((base_w, base_h), Image.BILINEAR)
         return final
 def draw_menu(
     items: list[dict],
@@ -715,9 +828,9 @@ def draw_menu(
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     ext = os.path.splitext(out_path)[1].lower()
     if ext in (".jpg", ".jpeg"):
-        img.save(out_path, quality=95, optimize=True)
+        img.save(out_path, quality=88)
     else:
-        img.save(out_path, optimize=True)
+        img.save(out_path)
     return img.width, img.height
 def draw_menu_list(
     items: list[dict],

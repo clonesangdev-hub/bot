@@ -3,8 +3,11 @@ import os
 import sys
 import math
 import time
+from collections import OrderedDict
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps, ImageChops
+_SUBSTRATE_CACHE: "OrderedDict[tuple[int, int], Image.Image]" = OrderedDict()
+_SUBSTRATE_CACHE_MAX = 4
 BASE_W, BASE_H = 1600, 960
 COLOR_OBSIDIAN_BASE   = (7, 8, 11)
 COLOR_GRAPHITE_TOP    = (16, 20, 28)
@@ -84,6 +87,13 @@ def _rgba(w: int, h: int, color=(0, 0, 0, 0)) -> Image.Image:
 def _blur(layer: Image.Image, radius: float) -> Image.Image:
     if radius <= 0.1:
         return layer
+    if radius >= 10:
+        scale = min(4, max(2, int(radius // 6)))
+        w, h = layer.size
+        sw, sh = max(1, w // scale), max(1, h // scale)
+        small = layer.resize((sw, sh), Image.BILINEAR)
+        small = small.filter(ImageFilter.GaussianBlur(radius=max(0.5, radius / scale)))
+        return small.resize((w, h), Image.BILINEAR)
     return layer.filter(ImageFilter.GaussianBlur(radius))
 def _screen(base: Image.Image, layer: Image.Image) -> Image.Image:
     base_rgb = base.convert("RGB")
@@ -91,6 +101,21 @@ def _screen(base: Image.Image, layer: Image.Image) -> Image.Image:
     layer_rgb.paste(layer.convert("RGB"), (0, 0), layer.split()[3])
     out = ImageChops.screen(base_rgb, layer_rgb)
     return out.convert("RGBA")
+def _screen_region(base_img: Image.Image, layer: Image.Image, x: int, y: int) -> None:
+    bw, bh = base_img.size
+    lw, lh = layer.size
+    x0 = max(0, int(x))
+    y0 = max(0, int(y))
+    x1 = min(bw, int(x) + lw)
+    y1 = min(bh, int(y) + lh)
+    if x1 <= x0 or y1 <= y0:
+        return
+    sx0 = x0 - int(x)
+    sy0 = y0 - int(y)
+    sub_layer = layer.crop((sx0, sy0, sx0 + (x1 - x0), sy0 + (y1 - y0)))
+    sub_base = base_img.crop((x0, y0, x1, y1))
+    comp = _screen(sub_base, sub_layer)
+    base_img.paste(comp, (x0, y0))
 def _create_graphite_substrate(w: int, h: int) -> Image.Image:
     try:
         from src.services.pillow.globalBg import make_global_bg_canvas
@@ -99,8 +124,13 @@ def _create_graphite_substrate(w: int, h: int) -> Image.Image:
             return gbg
     except Exception:
         pass
-    img = Image.new("RGB", (w, h))
-    d = ImageDraw.Draw(img)
+    key = (int(w), int(h))
+    cached = _SUBSTRATE_CACHE.get(key)
+    if cached is not None:
+        _SUBSTRATE_CACHE.move_to_end(key)
+        return cached.copy()
+    grad_1d = Image.new("RGB", (1, h))
+    gd = grad_1d.load()
     for y in range(h):
         t = y / max(1, h - 1)
         if t < 0.45:
@@ -113,29 +143,39 @@ def _create_graphite_substrate(w: int, h: int) -> Image.Image:
             r = int(COLOR_GRAPHITE_MID[0] * (1 - tt) + COLOR_GRAPHITE_BOT[0] * tt)
             g = int(COLOR_GRAPHITE_MID[1] * (1 - tt) + COLOR_GRAPHITE_BOT[1] * tt)
             b = int(COLOR_GRAPHITE_MID[2] * (1 - tt) + COLOR_GRAPHITE_BOT[2] * tt)
-        d.line([(0, y), (w, y)], fill=(r, g, b))
-    img = img.convert("RGBA")
-    amb = _rgba(w, h)
-    ad = ImageDraw.Draw(amb)
-    ad.ellipse([int(w * 0.04), int(h * 0.12), int(w * 0.50), int(h * 0.68)], fill=(*COLOR_ICE_BLUE_GLOW, 45))
-    ad.ellipse([int(w * 0.52), int(h * 0.15), int(w * 0.96), int(h * 0.65)], fill=(*COLOR_VIOLET_CORE, 28))
-    ad.ellipse([int(w * 0.20), int(h * 0.55), int(w * 0.85), int(h * 0.95)], fill=(*COLOR_EMERALD_CORE, 25))
-    amb = _blur(amb, w * 0.08)
+        gd[0, y] = (r, g, b)
+    img = grad_1d.resize((w, h), Image.NEAREST).convert("RGBA")
+    sw, sh = max(64, w // 4), max(64, h // 4)
+    amb_s = _rgba(sw, sh)
+    ad = ImageDraw.Draw(amb_s)
+    ad.ellipse([int(sw * 0.04), int(sh * 0.12), int(sw * 0.50), int(sh * 0.68)], fill=(*COLOR_ICE_BLUE_GLOW, 45))
+    ad.ellipse([int(sw * 0.52), int(sh * 0.15), int(sw * 0.96), int(sh * 0.65)], fill=(*COLOR_VIOLET_CORE, 28))
+    ad.ellipse([int(sw * 0.20), int(sh * 0.55), int(sw * 0.85), int(sh * 0.95)], fill=(*COLOR_EMERALD_CORE, 25))
+    amb_s = _blur(amb_s, max(2.0, sw * 0.08))
+    amb = amb_s.resize((w, h), Image.BILINEAR)
     img = _screen(img, amb)
     try:
         import numpy as np
-        xs = np.linspace(-1, 1, w, dtype=np.float32)[None, :]
-        ys = np.linspace(-1, 1, h, dtype=np.float32)[:, None]
+        xs = np.linspace(-1, 1, sw, dtype=np.float32)[None, :]
+        ys = np.linspace(-1, 1, sh, dtype=np.float32)[:, None]
         dist = np.sqrt(xs ** 2 + ys ** 2)
-        vignette = np.clip(1.0 - (dist - 0.48) * 0.45, 0.62, 1.0)[:, :, None]
-        arr = np.array(img.convert("RGB"), dtype=np.float32)
-        arr = arr * vignette
-        noise = np.random.randint(-3, 4, arr.shape, dtype=np.int16)
-        arr = np.clip(arr + noise, 0, 255).astype(np.uint8)
+        vig_s = np.clip(1.0 - (dist - 0.48) * 0.45, 0.62, 1.0)
+        vig_img = Image.fromarray((vig_s * 255.0).astype(np.uint8), mode="L").resize((w, h), Image.BILINEAR)
+        vig_rgb = Image.merge("RGB", (vig_img, vig_img, vig_img))
+        img_rgb = ImageChops.multiply(img.convert("RGB"), vig_rgb)
+        rng = np.random.default_rng(7)
+        nw, nh = max(64, w // 2), max(64, h // 2)
+        noise_s = rng.integers(-3, 4, size=(nh, nw), dtype=np.int16)
+        noise_img = Image.fromarray(np.clip(noise_s + 128, 0, 255).astype(np.uint8), mode="L").resize((w, h), Image.BILINEAR)
+        delta = np.asarray(noise_img, dtype=np.int16)[:, :, None] - 128
+        arr = np.clip(np.asarray(img_rgb, dtype=np.int16) + delta, 0, 255).astype(np.uint8)
         img = Image.fromarray(arr, "RGB").convert("RGBA")
     except Exception:
         pass
-    return img
+    _SUBSTRATE_CACHE[key] = img
+    while len(_SUBSTRATE_CACHE) > _SUBSTRATE_CACHE_MAX:
+        _SUBSTRATE_CACHE.popitem(last=False)
+    return img.copy()
 def _glow_text(
     canvas: Image.Image,
     xy: tuple[float, float],
@@ -155,14 +195,23 @@ def _glow_text(
         x = x - w / 2
     elif right:
         x = x - w
-    l_broad = _rgba(*canvas.size)
-    ImageDraw.Draw(l_broad).text((x, y), txt, font=f, fill=(*glow_color, int(alpha * 0.40)))
-    l_broad = _blur(l_broad, base_blur * 3.2)
-    canvas.paste(_screen(canvas, l_broad), (0, 0))
-    l_mid = _rgba(*canvas.size)
-    ImageDraw.Draw(l_mid).text((x, y), txt, font=f, fill=(*glow_color, int(alpha * 0.75)))
-    l_mid = _blur(l_mid, max(1.0, base_blur * 1.3))
-    canvas.paste(_screen(canvas, l_mid), (0, 0))
+    bb = d0.textbbox((x, y), txt, font=f)
+    pad = int(math.ceil(base_blur * 3.2 * 2.2)) + 6
+    rx0 = max(0, int(math.floor(bb[0])) - pad)
+    ry0 = max(0, int(math.floor(bb[1])) - pad)
+    rx1 = min(canvas.width, int(math.ceil(bb[2])) + pad)
+    ry1 = min(canvas.height, int(math.ceil(bb[3])) + pad)
+    rw, rh = rx1 - rx0, ry1 - ry0
+    if rw > 0 and rh > 0:
+        lx, ly = x - rx0, y - ry0
+        l_broad = _rgba(rw, rh)
+        ImageDraw.Draw(l_broad).text((lx, ly), txt, font=f, fill=(*glow_color, int(alpha * 0.40)))
+        l_broad = _blur(l_broad, base_blur * 3.2)
+        _screen_region(canvas, l_broad, rx0, ry0)
+        l_mid = _rgba(rw, rh)
+        ImageDraw.Draw(l_mid).text((lx, ly), txt, font=f, fill=(*glow_color, int(alpha * 0.75)))
+        l_mid = _blur(l_mid, max(1.0, base_blur * 1.3))
+        _screen_region(canvas, l_mid, rx0, ry0)
     ImageDraw.Draw(canvas).text((x, y), txt, font=f, fill=fill)
     return w, h
 def _draw_corner_brackets(
@@ -202,7 +251,7 @@ def _metallic_graphite_panel(
         sh1_blur = _blur(sh1, 18.0)
         base_img.alpha_composite(sh1_blur, (x0 - pad1, y0 - pad1))
     region = base_img.crop((x0, y0, x1, y1)).convert("RGB")
-    region = region.filter(ImageFilter.GaussianBlur(blur_r))
+    region = _blur(region, blur_r)
     mask = Image.new("L", (bw, bh), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, bw, bh], radius=radius, fill=255)
     tint = Image.new("RGB", (bw, bh), (11, 14, 21))
@@ -217,11 +266,18 @@ def _metallic_graphite_panel(
     if brackets and accent_color:
         _draw_corner_brackets(ImageDraw.Draw(base_img), [x0, y0, x1, y1], accent_color, length=bracket_len, width=2)
 def _draw_vector_icon(canvas: Image.Image, icon_type: str, cx: int, cy: int, size: int, color: tuple):
-    layer = _rgba(*canvas.size)
-    d = ImageDraw.Draw(layer)
     r = size // 2
-    x0, y0, x1, y1 = cx - r, cy - r, cx + r, cy + r
-    glow_l = _rgba(*canvas.size)
+    pad = 18
+    lw = size + pad * 2
+    lh = size + pad * 2
+    ox = cx - r - pad
+    oy = cy - r - pad
+    lcx = r + pad
+    lcy = r + pad
+    x0, y0, x1, y1 = lcx - r, lcy - r, lcx + r, lcy + r
+    layer = _rgba(lw, lh)
+    d = ImageDraw.Draw(layer)
+    glow_l = _rgba(lw, lh)
     gd = ImageDraw.Draw(glow_l)
     if icon_type == "cpu":
         chip_pad = int(size * 0.22)
@@ -231,14 +287,14 @@ def _draw_vector_icon(canvas: Image.Image, icon_type: str, cx: int, cy: int, siz
         d.rounded_rectangle([x0 + core_pad, y0 + core_pad, x1 - core_pad, y1 - core_pad], radius=1, fill=(*color, 240))
         pin_len = int(size * 0.16)
         for offset in [-int(size * 0.12), int(size * 0.12)]:
-            d.line([(cx + offset, y0 + chip_pad), (cx + offset, y0 + chip_pad - pin_len)], fill=(*color, 220), width=2)
-            d.line([(cx + offset, y1 - chip_pad), (cx + offset, y1 - chip_pad + pin_len)], fill=(*color, 220), width=2)
-            d.line([(x0 + chip_pad, cy + offset), (x0 + chip_pad - pin_len, cy + offset)], fill=(*color, 220), width=2)
-            d.line([(x1 - chip_pad, cy + offset), (x1 - chip_pad + pin_len, cy + offset)], fill=(*color, 220), width=2)
+            d.line([(lcx + offset, y0 + chip_pad), (lcx + offset, y0 + chip_pad - pin_len)], fill=(*color, 220), width=2)
+            d.line([(lcx + offset, y1 - chip_pad), (lcx + offset, y1 - chip_pad + pin_len)], fill=(*color, 220), width=2)
+            d.line([(x0 + chip_pad, lcy + offset), (x0 + chip_pad - pin_len, lcy + offset)], fill=(*color, 220), width=2)
+            d.line([(x1 - chip_pad, lcy + offset), (x1 - chip_pad + pin_len, lcy + offset)], fill=(*color, 220), width=2)
     elif icon_type == "ram":
         w_stick = int(size * 0.82)
         h_stick = int(size * 0.44)
-        sx0, sy0 = cx - w_stick // 2, cy - h_stick // 2
+        sx0, sy0 = lcx - w_stick // 2, lcy - h_stick // 2
         sx1, sy1 = sx0 + w_stick, sy0 + h_stick
         d.rounded_rectangle([sx0, sy0, sx1, sy1], radius=3, outline=(*color, 255), width=2)
         gd.rounded_rectangle([sx0, sy0, sx1, sy1], radius=3, fill=(*color, 80))
@@ -252,46 +308,46 @@ def _draw_vector_icon(canvas: Image.Image, icon_type: str, cx: int, cy: int, siz
     elif icon_type == "disk":
         d.rounded_rectangle([x0 + 4, y0 + 4, x1 - 4, y1 - 4], radius=4, outline=(*color, 255), width=2)
         gd.rounded_rectangle([x0 + 4, y0 + 4, x1 - 4, y1 - 4], radius=4, fill=(*color, 75))
-        d.ellipse([cx - int(size * 0.28), cy - int(size * 0.28), cx + int(size * 0.28), cy + int(size * 0.28)], outline=(*color, 230), width=2)
-        d.ellipse([cx - int(size * 0.10), cy - int(size * 0.10), cx + int(size * 0.10), cy + int(size * 0.10)], fill=(*color, 255))
-        d.line([(cx + int(size * 0.22), y0 + int(size * 0.22)), (cx + 2, cy + 2)], fill=(*color, 240), width=2)
+        d.ellipse([lcx - int(size * 0.28), lcy - int(size * 0.28), lcx + int(size * 0.28), lcy + int(size * 0.28)], outline=(*color, 230), width=2)
+        d.ellipse([lcx - int(size * 0.10), lcy - int(size * 0.10), lcx + int(size * 0.10), lcy + int(size * 0.10)], fill=(*color, 255))
+        d.line([(lcx + int(size * 0.22), y0 + int(size * 0.22)), (lcx + 2, lcy + 2)], fill=(*color, 240), width=2)
     elif icon_type == "process":
-        top_y = cy - int(size * 0.25)
-        bot_y = cy + int(size * 0.25)
-        d.ellipse([cx - 4, top_y - 4, cx + 4, top_y + 4], fill=(*color, 255))
-        gd.ellipse([cx - 7, top_y - 7, cx + 7, top_y + 7], fill=(*color, 120))
-        for bx in [cx - int(size * 0.30), cx, cx + int(size * 0.30)]:
+        top_y = lcy - int(size * 0.25)
+        bot_y = lcy + int(size * 0.25)
+        d.ellipse([lcx - 4, top_y - 4, lcx + 4, top_y + 4], fill=(*color, 255))
+        gd.ellipse([lcx - 7, top_y - 7, lcx + 7, top_y + 7], fill=(*color, 120))
+        for bx in [lcx - int(size * 0.30), lcx, lcx + int(size * 0.30)]:
             d.ellipse([bx - 3, bot_y - 3, bx + 3, bot_y + 3], fill=(*color, 255))
-            d.line([(cx, top_y + 4), (bx, bot_y - 3)], fill=(*color, 200), width=2)
+            d.line([(lcx, top_y + 4), (bx, bot_y - 3)], fill=(*color, 200), width=2)
     elif icon_type == "python":
         s2 = int(size * 0.36)
-        d.arc([cx - s2, cy - s2, cx + s2, cy + s2], 45, 225, fill=(*color, 255), width=2)
-        d.arc([cx - s2, cy - s2, cx + s2, cy + s2], 225, 45, fill=(*COLOR_ICE_BLUE_CORE, 255), width=2)
-        d.ellipse([cx - 3, cy - int(s2 * 0.6), cx + 3, cy - int(s2 * 0.6) + 6], fill=(*color, 255))
-        d.ellipse([cx - 3, cy + int(s2 * 0.6) - 6, cx + 3, cy + int(s2 * 0.6)], fill=(*COLOR_ICE_BLUE_CORE, 255))
+        d.arc([lcx - s2, lcy - s2, lcx + s2, lcy + s2], 45, 225, fill=(*color, 255), width=2)
+        d.arc([lcx - s2, lcy - s2, lcx + s2, lcy + s2], 225, 45, fill=(*COLOR_ICE_BLUE_CORE, 255), width=2)
+        d.ellipse([lcx - 3, lcy - int(s2 * 0.6), lcx + 3, lcy - int(s2 * 0.6) + 6], fill=(*color, 255))
+        d.ellipse([lcx - 3, lcy + int(s2 * 0.6) - 6, lcx + 3, lcy + int(s2 * 0.6)], fill=(*COLOR_ICE_BLUE_CORE, 255))
     elif icon_type == "os":
         d.rounded_rectangle([x0 + 4, y0 + 5, x1 - 4, y1 - 5], radius=4, outline=(*color, 255), width=2)
         gd.rounded_rectangle([x0 + 4, y0 + 5, x1 - 4, y1 - 5], radius=4, fill=(*color, 75))
-        d.line([(cx - 7, cy - 5), (cx - 2, cy), (cx - 7, cy + 5)], fill=(*color, 255), width=2)
-        d.line([(cx + 2, cy + 5), (cx + 8, cy + 5)], fill=(*color, 255), width=2)
+        d.line([(lcx - 7, lcy - 5), (lcx - 2, lcy), (lcx - 7, lcy + 5)], fill=(*color, 255), width=2)
+        d.line([(lcx + 2, lcy + 5), (lcx + 8, lcy + 5)], fill=(*color, 255), width=2)
     elif icon_type == "uptime":
         d.ellipse([x0 + 5, y0 + 5, x1 - 5, y1 - 5], outline=(*color, 255), width=2)
         gd.ellipse([x0 + 5, y0 + 5, x1 - 5, y1 - 5], fill=(*color, 85))
-        d.line([(cx - 3, y0 + 2), (cx + 3, y0 + 2)], fill=(*color, 255), width=2)
-        d.line([(cx, cy), (cx, cy - int(size * 0.26))], fill=(*color, 255), width=2)
-        d.line([(cx, cy), (cx + int(size * 0.18), cy)], fill=(*color, 255), width=2)
-        d.ellipse([cx - 2, cy - 2, cx + 2, cy + 2], fill=(255, 255, 255, 255))
+        d.line([(lcx - 3, y0 + 2), (lcx + 3, y0 + 2)], fill=(*color, 255), width=2)
+        d.line([(lcx, lcy), (lcx, lcy - int(size * 0.26))], fill=(*color, 255), width=2)
+        d.line([(lcx, lcy), (lcx + int(size * 0.18), lcy)], fill=(*color, 255), width=2)
+        d.ellipse([lcx - 2, lcy - 2, lcx + 2, lcy + 2], fill=(255, 255, 255, 255))
     elif icon_type == "commands":
         d.rounded_rectangle([x0 + 4, y0 + 8, x1 - 4, y1 - 4], radius=3, outline=(*color, 255), width=2)
         d.line([(x0 + 7, y0 + 4), (x1 - 7, y0 + 4)], fill=(*color, 180), width=2)
-        d.line([(cx - 4, cy + 3), (cx + 4, cy - 3)], fill=(*color, 255), width=2)
+        d.line([(lcx - 4, lcy + 3), (lcx + 4, lcy - 3)], fill=(*color, 255), width=2)
     elif icon_type == "status":
-        d.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=(*color, 255))
-        d.arc([cx - int(size * 0.28), cy - int(size * 0.28), cx + int(size * 0.28), cy + int(size * 0.28)], 210, 330, fill=(*color, 240), width=2)
-        d.arc([cx - int(size * 0.42), cy - int(size * 0.42), cx + int(size * 0.42), cy + int(size * 0.42)], 210, 330, fill=(*color, 180), width=2)
+        d.ellipse([lcx - 4, lcy - 4, lcx + 4, lcy + 4], fill=(*color, 255))
+        d.arc([lcx - int(size * 0.28), lcy - int(size * 0.28), lcx + int(size * 0.28), lcy + int(size * 0.28)], 210, 330, fill=(*color, 240), width=2)
+        d.arc([lcx - int(size * 0.42), lcy - int(size * 0.42), lcx + int(size * 0.42), lcy + int(size * 0.42)], 210, 330, fill=(*color, 180), width=2)
     glow_blurred = _blur(glow_l, 6.0)
-    canvas.paste(_screen(canvas, glow_blurred), (0, 0))
-    canvas.alpha_composite(layer)
+    _screen_region(canvas, glow_blurred, ox, oy)
+    canvas.alpha_composite(layer, (ox, oy))
 def _draw_real_bot_avatar(
     canvas: Image.Image,
     avatar_img: Image.Image | None,
@@ -301,16 +357,19 @@ def _draw_real_bot_avatar(
     halo_color: tuple = COLOR_EMERALD_CORE,
 ):
     r = size // 2
-    halo = _rgba(*canvas.size)
-    ImageDraw.Draw(halo).ellipse([cx - r - 8, cy - r - 8, cx + r + 8, cy + r + 8], fill=(*halo_color, 75))
+    hpad = 28
+    hs = size + hpad * 2
+    hc = hs // 2
+    halo = _rgba(hs, hs)
+    ImageDraw.Draw(halo).ellipse([hc - r - 8, hc - r - 8, hc + r + 8, hc + r + 8], fill=(*halo_color, 75))
     halo = _blur(halo, 10.0)
-    canvas.paste(_screen(canvas, halo), (0, 0))
+    _screen_region(canvas, halo, cx - hc, cy - hc)
     av_layer = _rgba(size, size)
     mask = Image.new("L", (size, size), 0)
     ImageDraw.Draw(mask).ellipse([0, 0, size - 1, size - 1], fill=255)
     if avatar_img is not None:
         try:
-            av_resized = ImageOps.fit(avatar_img, (size, size), Image.LANCZOS).convert("RGBA")
+            av_resized = ImageOps.fit(avatar_img, (size, size), Image.BILINEAR).convert("RGBA")
             av_layer.paste(av_resized, (0, 0), mask)
         except Exception:
             avatar_img = None
@@ -320,9 +379,7 @@ def _draw_real_bot_avatar(
         f_av = _font("bold", int(size * 0.45))
         d_av.text((size // 2, size // 2 - int(size * 0.25)), "BOT", font=f_av, fill=COLOR_TEXT_PURE_WHITE, anchor="mm")
     canvas.alpha_composite(av_layer, (cx - r, cy - r))
-    ring = _rgba(*canvas.size)
-    ImageDraw.Draw(ring).ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 255, 255, 180), width=2)
-    canvas.alpha_composite(ring)
+    ImageDraw.Draw(canvas).ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 255, 255, 180), width=2)
 def _draw_hero_cpu_arc_reactor(
     canvas: Image.Image,
     cx: int,
@@ -331,36 +388,42 @@ def _draw_hero_cpu_arc_reactor(
     cpu_pct: float,
     cpu_col: tuple,
 ):
-    bleed = _rgba(*canvas.size)
-    ImageDraw.Draw(bleed).ellipse([cx - radius * 1.3, cy - radius * 1.3, cx + radius * 1.3, cy + radius * 1.3], fill=(*cpu_col, 45))
+    bpad = int(radius * 0.35) + 64
+    bs = (radius + bpad) * 2
+    bc = bs // 2
+    bleed = _rgba(bs, bs)
+    ImageDraw.Draw(bleed).ellipse([bc - radius * 1.3, bc - radius * 1.3, bc + radius * 1.3, bc + radius * 1.3], fill=(*cpu_col, 45))
     bleed = _blur(bleed, 34.0)
-    canvas.paste(_screen(canvas, bleed), (0, 0))
-    track = _rgba(*canvas.size)
+    _screen_region(canvas, bleed, cx - bc, cy - bc)
+    tpad = 24
+    ts = (radius + tpad) * 2
+    tc = ts // 2
+    track = _rgba(ts, ts)
     td = ImageDraw.Draw(track)
     start_deg, sweep_deg = 135, 270
-    td.arc([cx - radius, cy - radius, cx + radius, cy + radius], start_deg, start_deg + sweep_deg, fill=(35, 42, 58, 180), width=12)
+    td.arc([tc - radius, tc - radius, tc + radius, tc + radius], start_deg, start_deg + sweep_deg, fill=(35, 42, 58, 180), width=12)
     n_ticks = 32
     for i in range(n_ticks + 1):
         ang = math.radians(start_deg + (sweep_deg / n_ticks) * i)
         t_in = radius + 8
         t_out = radius + (18 if i % 4 == 0 else 12)
-        x1, y1 = cx + math.cos(ang) * t_in, cy + math.sin(ang) * t_in
-        x2, y2 = cx + math.cos(ang) * t_out, cy + math.sin(ang) * t_out
+        x1, y1 = tc + math.cos(ang) * t_in, tc + math.sin(ang) * t_in
+        x2, y2 = tc + math.cos(ang) * t_out, tc + math.sin(ang) * t_out
         td.line([(x1, y1), (x2, y2)], fill=(255, 255, 255, 90 if i % 4 == 0 else 35), width=2 if i % 4 == 0 else 1)
-    canvas.alpha_composite(track)
+    canvas.alpha_composite(track, (cx - tc, cy - tc))
     cpu_sweep = sweep_deg * (max(0.0, min(100.0, cpu_pct)) / 100.0)
     if cpu_sweep > 0:
-        glow_arc = _rgba(*canvas.size)
-        ImageDraw.Draw(glow_arc).arc([cx - radius, cy - radius, cx + radius, cy + radius], start_deg, start_deg + cpu_sweep, fill=(*cpu_col, 245), width=14)
+        glow_arc = _rgba(ts, ts)
+        ImageDraw.Draw(glow_arc).arc([tc - radius, tc - radius, tc + radius, tc + radius], start_deg, start_deg + cpu_sweep, fill=(*cpu_col, 245), width=14)
         glow_blur = _blur(glow_arc, 8.0)
-        canvas.paste(_screen(canvas, glow_blur), (0, 0))
-        core_arc = _rgba(*canvas.size)
+        _screen_region(canvas, glow_blur, cx - tc, cy - tc)
+        core_arc = _rgba(ts, ts)
         cd = ImageDraw.Draw(core_arc)
-        cd.arc([cx - radius, cy - radius, cx + radius, cy + radius], start_deg, start_deg + cpu_sweep, fill=(*cpu_col, 255), width=12)
+        cd.arc([tc - radius, tc - radius, tc + radius, tc + radius], start_deg, start_deg + cpu_sweep, fill=(*cpu_col, 255), width=12)
         tip_ang = math.radians(start_deg + cpu_sweep)
-        tx, ty = cx + math.cos(tip_ang) * radius, cy + math.sin(tip_ang) * radius
+        tx, ty = tc + math.cos(tip_ang) * radius, tc + math.sin(tip_ang) * radius
         cd.ellipse([tx - 6, ty - 6, tx + 6, ty + 6], fill=(255, 255, 255, 255))
-        canvas.alpha_composite(core_arc)
+        canvas.alpha_composite(core_arc, (cx - tc, cy - tc))
 def _draw_per_core_spectrum(
     canvas: Image.Image,
     x: int,
@@ -413,7 +476,7 @@ def _draw_photonic_progress_bar(
     glow = _rgba(fill_w + gpad * 2, h + gpad * 2)
     ImageDraw.Draw(glow).rounded_rectangle([gpad, gpad, gpad + fill_w, gpad + h], radius=4, fill=(*accent_color, 85))
     glow_blur = _blur(glow, 6.0)
-    canvas.paste(_screen(canvas, glow_blur), (x - gpad, y - gpad))
+    _screen_region(canvas, glow_blur, x - gpad, y - gpad)
     bar = _rgba(fill_w, h)
     bd = ImageDraw.Draw(bar)
     bd.rounded_rectangle([0, 0, fill_w - 1, h - 1], radius=4, fill=(*accent_color, 245))
@@ -430,8 +493,8 @@ def _get_metric_accent(pct: float) -> tuple[int, int, int]:
     if pct >= 70.0:
         return COLOR_AMBER_CORE
     return COLOR_ICE_BLUE_CORE
-def render_system_detail_canvas(data: dict, out_path: str, supersample: int = 2) -> tuple[str, int, int]:
-    SS = max(1, int(supersample))
+def render_system_detail_canvas(data: dict, out_path: str, supersample: int | None = None) -> tuple[str, int, int]:
+    SS = 1 if supersample is None else max(1, int(supersample))
     W, H = BASE_W * SS, BASE_H * SS
     canvas = _create_graphite_substrate(W, H)
     outer_pad = 24 * SS
@@ -647,20 +710,22 @@ def render_system_detail_canvas(data: dict, out_path: str, supersample: int = 2)
     fr_w, _ = _twh(d_foot, foot_right, _font("bold", 12 * SS))
     d_foot.text((W - 54 * SS - fr_w, foot_y), foot_right, font=_font("bold", 12 * SS), fill=COLOR_TEXT_SILVER)
     try:
-        bright_mask = ImageOps.grayscale(canvas.convert("RGB")).point(lambda p: 255 if p > 175 else 0)
-        bloom_src = _rgba(W, H)
-        bloom_src.paste(canvas.convert("RGB"), (0, 0), bright_mask)
-        bloom1 = _blur(bloom_src, 8.0 * SS)
+        bw, bh = max(64, W // 2), max(64, H // 2)
+        small_rgb = canvas.convert("RGB").resize((bw, bh), Image.BILINEAR)
+        bright_mask = ImageOps.grayscale(small_rgb).point(lambda p: 255 if p > 175 else 0)
+        bloom_src = _rgba(bw, bh)
+        bloom_src.paste(small_rgb, (0, 0), bright_mask)
+        bloom1 = _blur(bloom_src, 4.0 * SS).resize((W, H), Image.BILINEAR)
         canvas = _screen(canvas, bloom1)
-        bloom2 = _blur(bloom_src, 30.0 * SS)
+        bloom2 = _blur(bloom_src, 15.0 * SS).resize((W, H), Image.BILINEAR)
         canvas = _screen(canvas, bloom2)
     except Exception:
         pass
     final_img = canvas.convert("RGB")
-    if SS > 1:
-        final_img = final_img.resize((BASE_W, BASE_H), Image.LANCZOS)
+    if final_img.size != (BASE_W, BASE_H):
+        final_img = final_img.resize((BASE_W, BASE_H), Image.BILINEAR)
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-    final_img.save(out_path, format="JPEG", quality=95, optimize=True)
+    final_img.save(out_path, format="JPEG", quality=90)
     return out_path, BASE_W, BASE_H
 def render_fallback_detail_canvas(data: dict, out_path: str) -> tuple[str, int, int]:
     img = Image.new("RGB", (BASE_W, BASE_H), COLOR_OBSIDIAN_BASE)

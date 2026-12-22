@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 import numpy as np
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 GLOBAL_BG_PATH = str(_PROJECT_ROOT / "data" / "assets" / "global_bg.jpg")
@@ -76,9 +76,17 @@ def make_global_bg_canvas(
     try:
         with Image.open(effective) as raw:
             photo = raw.convert("RGB")
-        photo = ImageOps.fit(photo, (w, h), method=Image.Resampling.LANCZOS)
+        resample = Image.Resampling.BILINEAR if blur >= 3 else Image.Resampling.LANCZOS
+        photo = ImageOps.fit(photo, (w, h), method=resample)
         if blur > 0:
-            photo = photo.filter(ImageFilter.GaussianBlur(radius=blur))
+            if blur >= 4:
+                bw, bh = max(64, w // 2), max(64, h // 2)
+                small = photo.resize((bw, bh), Image.Resampling.BILINEAR).filter(
+                    ImageFilter.GaussianBlur(radius=max(1.0, blur / 2.0))
+                )
+                photo = small.resize((w, h), Image.Resampling.BILINEAR)
+            else:
+                photo = photo.filter(ImageFilter.GaussianBlur(radius=blur))
 
         canvas = photo.convert("RGBA")
 
@@ -95,14 +103,17 @@ def make_global_bg_canvas(
             canvas.alpha_composite(tint)
 
         if vignette:
-            yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-            xn = xx / max(1.0, w - 1.0) - 0.5
-            yn = yy / max(1.0, h - 1.0) - 0.5
+            vw, vh = max(32, w // 4), max(32, h // 4)
+            yy, xx = np.mgrid[0:vh, 0:vw].astype(np.float32)
+            xn = xx / max(1.0, vw - 1.0) - 0.5
+            yn = yy / max(1.0, vh - 1.0) - 0.5
             dist = np.sqrt((xn * 1.15) ** 2 + (yn * 1.15) ** 2)
-            vig = np.clip(1.0 - np.maximum(0.0, dist - 0.25) * 0.45, 0.72, 1.0)[..., None]
-            arr = np.asarray(canvas.convert("RGB"), dtype=np.float32)
-            arr = np.clip(arr * vig, 0, 255).astype(np.uint8)
-            canvas = Image.fromarray(arr, mode="RGB").convert("RGBA")
+            vig_s = np.clip(1.0 - np.maximum(0.0, dist - 0.25) * 0.45, 0.72, 1.0)
+            vig_l = Image.fromarray((vig_s * 255.0).astype(np.uint8), mode="L").resize(
+                (w, h), Image.Resampling.BILINEAR
+            )
+            vig_rgb = Image.merge("RGB", (vig_l, vig_l, vig_l))
+            canvas = ImageChops.multiply(canvas.convert("RGB"), vig_rgb).convert("RGBA")
 
         _BG_CACHE[key] = canvas
         while len(_BG_CACHE) > _CACHE_MAX:
