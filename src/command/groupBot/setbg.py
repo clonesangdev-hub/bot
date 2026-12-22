@@ -64,8 +64,10 @@ def _info(this, text, threadId, type, userId, data=None):
     this.sendMessageStyle(text, threadId, type, color="or", title="GLOBAL BG", userId=userId)
 
 
-def setbgCommand(this, message, data, threadId, type, userId):
-    args = (message or "").strip().split()
+def setbgCommand(this, message, data, userId, threadId, type):
+    raw_text = (getattr(message, "text", None) if not isinstance(message, str) else message) or ""
+    parts = raw_text.strip().split()
+    args = parts[1:] if len(parts) > 1 else []
     sub = args[0].lower() if args else ""
 
     if sub in ("off", "reset", "xoa", "del", "remove", "clear"):

@@ -206,8 +206,13 @@ class zrcapis(ZaloAPI, Methods, Utilsmodule, commandHandles, MessageHelper, List
                 title = _style_mod.get_title_style(self.uid, title).get("text", title)
             except Exception:
                 pass
-        sent = super().replyMessageStyle(message, replyMsg, threadId, threadType, ttl,
-                                         color, title, mention, userId)
+        try:
+            sent = super().replyMessageStyle(message, replyMsg, threadId, threadType, ttl,
+                                             color, title, mention, userId)
+        except Exception as _q_err:
+            logger.warning(f"[replyMessageStyle] quote lỗi, fallback sendMessageStyle: {_q_err}")
+            sent = self.sendMessageStyle(message, threadId, threadType, ttl=ttl,
+                                         color=color, title=title, mention=mention, userId=userId)
         push_bot_message(self, sent, threadId)
         _emit_ws("out", "out", "reply", self.uid, userId or self.uid, threadId, self._is_group(threadType), str(message))
         return sent

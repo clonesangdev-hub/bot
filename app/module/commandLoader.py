@@ -669,9 +669,14 @@ class commandHandles:
         except Exception as e:
             import traceback
             tb = traceback.format_exc()
-            logger.errorw(f'Lỗi lệnh {real_cmd}: {e}\n{tb}')
-            print(f'[CMD ERROR] {real_cmd}: {e}\n{tb}')
+            err_name = e.__class__.__name__
+            logger.errorw(f'Lỗi lệnh {real_cmd}: {err_name}: {e}\n{tb}')
+            print(f'[CMD ERROR] {real_cmd}: {err_name}: {e}\n{tb}')
             try:
-                self.sendMessageStyle(f'Lệnh {real_cmd} bị lỗi, đã ghi log cho dev kiểm tra.\n({type(e).__name__}: {e})', threadId, type, color='r', title='ERROR', userId=userId)
+                self.sendMessageStyle(f'Lệnh {real_cmd} bị lỗi, đã ghi log cho dev kiểm tra.\n({err_name}: {e})', threadId, type, color='r', title='ERROR', userId=userId)
             except Exception as e2:
                 logger.errorw(f'Lỗi lệnh {real_cmd}: gửi thông báo lỗi cũng thất bại: {e2}')
+                try:
+                    self.sendMessage(Message(text=f'Lệnh {real_cmd} bị lỗi: {err_name}: {e}'), threadId, type)
+                except Exception:
+                    pass
