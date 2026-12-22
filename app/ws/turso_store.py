@@ -16,6 +16,8 @@ _ALLOWED_CFG_FILES = frozenset({
     "adv_card.json",
     "rep_react.json",
     "reactor_burst.json",
+    "web_checkin_config.json",
+    "web_checkin_users.json",
 })
 _DOTENV_TRIED = False
 

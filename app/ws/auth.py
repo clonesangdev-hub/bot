@@ -15,7 +15,10 @@ _DEFAULT_EMAIL = "nguyenhongsang0207@gmail.com"
 _DEFAULT_PW_HASH = "pbkdf2_sha256$200000$cmdKquu9IMj5DHxqXqvx3A==$ix5dpcCTBdIid6X9IVmGKqQ9vBxDtEMLUTjpYC7kods="
 
 SESSION_COOKIE_NAME = "zbot_sess"
-SESSION_TTL_SECONDS = 7 * 24 * 3600
+try:
+    SESSION_TTL_SECONDS = max(3600, int(os.environ.get("SESSION_TTL_SECONDS", str(30 * 24 * 3600))))
+except Exception:
+    SESSION_TTL_SECONDS = 30 * 24 * 3600
 _RATE_WINDOW_SECONDS = 300
 _RATE_MAX_FAILS = 10
 
@@ -42,6 +45,15 @@ def _get_secret() -> bytes:
     env_sec = os.environ.get("AUTH_SECRET", "").strip()
     if env_sec:
         return hashlib.sha256(env_sec.encode("utf-8")).digest()
+    try:
+        from .turso_store import _ensure_dotenv
+        _ensure_dotenv()
+    except Exception:
+        pass
+    turso_tok = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+    if turso_tok:
+        msg = f"zbot-portal-sess-v1:{get_admin_email()}".encode("utf-8")
+        return hmac.new(turso_tok.encode("utf-8"), msg, hashlib.sha256).digest()
     with _lock:
         if _secret_cache is not None:
             return _secret_cache

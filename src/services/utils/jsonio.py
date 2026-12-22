@@ -72,6 +72,8 @@ _TURSO_CFG_FILES = frozenset({
     "adv_card.json",
     "rep_react.json",
     "reactor_burst.json",
+    "web_checkin_config.json",
+    "web_checkin_users.json",
 })
 
 

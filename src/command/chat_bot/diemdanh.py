@@ -65,6 +65,12 @@ def _load_config() -> dict:
 def _save_config(cfg: dict) -> None:
     with _LOCK:
         _save_json_safe(CONFIG_PATH, cfg)
+    try:
+        from app.ws.turso_store import turso_store
+        if not turso_store.is_restoring():
+            turso_store.set_debounced("cfg:web_checkin_config.json", cfg, delay=2.0)
+    except Exception:
+        pass
 
 
 def _load_users() -> dict:
@@ -80,6 +86,12 @@ def _load_users() -> dict:
 def _save_users(data: dict) -> None:
     with _LOCK:
         _save_json_safe(USERS_PATH, data)
+    try:
+        from app.ws.turso_store import turso_store
+        if not turso_store.is_restoring():
+            turso_store.set_debounced("cfg:web_checkin_users.json", data, delay=3.0)
+    except Exception:
+        pass
 
 
 def _build_headers(cfg: dict) -> dict:
