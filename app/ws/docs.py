@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List
 
-DOC_VERSION = "2.1"
+DOC_VERSION = "2.2"
 
 _OPS_CATALOG: List[Dict[str, Any]] = [
     # --- CORE ---
@@ -65,24 +65,24 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
     {
         "op": "qr.start",
         "group": "core",
-        "title": "Tạo mã QR đăng nhập Zalo",
-        "description": "Tạo phiên đăng nhập QR mới và đẩy ảnh qua event qr.",
-        "params": {"force": "bool (optional)", "max_attempts": "int (optional)"},
+        "title": "Tạo mã QR đăng nhập / thêm Acc Zalo",
+        "description": "Khởi tạo phiên đăng nhập QR mới (không cần cookie sẵn). Server đẩy liên tục event {'ev':'qr','d':{...}} qua các trạng thái: generating → waiting_scan (kèm img: 'data:image/png;base64,...', code, attempt, max_attempts) → waiting_confirm → confirmed (kèm account: {uid, username, prefix} và tự lưu + sync Turso login_json). Có thể trả cancelled hoặc error.",
+        "params": {"force": "bool? (true = tạo QR mới dù đang chờ)", "max_attempts": "int? (mặc định QR_MAX_ATTEMPTS=2, tối đa 20)"},
         "example": {"op": "qr.start", "id": 5, "d": {"force": True}},
     },
     {
         "op": "qr.status",
         "group": "core",
-        "title": "Xem trạng thái QR",
-        "description": "Trả trạng thái QR hiện tại (kèm base64 ảnh nếu include_img=true).",
+        "title": "Xem trạng thái QR hiện tại",
+        "description": "Trả snapshot trạng thái QR: status (idle|generating|waiting_scan|waiting_confirm|confirmed|cancelled|error), msg, attempt, max_attempts, updated_at, account (khi confirmed) và img (data URI PNG base64 nếu include_img=true).",
         "params": {"include_img": "bool (default true)"},
-        "example": {"op": "qr.status", "id": 6, "d": {"include_img": False}},
+        "example": {"op": "qr.status", "id": 6, "d": {"include_img": True}},
     },
     {
         "op": "qr.cancel",
         "group": "core",
         "title": "Huỷ phiên QR đang chờ",
-        "description": "Dừng vòng chờ quét QR hiện tại.",
+        "description": "Dừng vòng chờ quét QR hiện tại, xoá file QR tạm và đẩy event ev='qr' với status='cancelled'.",
         "params": {},
         "example": {"op": "qr.cancel", "id": 7, "d": {}},
     },
@@ -116,15 +116,15 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "op": "bot.list",
         "group": "bot",
         "title": "Danh sách tài khoản bot Zalo",
-        "description": "Trả tất cả tài khoản đã lưu kèm trạng thái _live.",
+        "description": "Trả {bots: [{username, author_id, imei, prefix, is_main_bot, status, het_han, has_cookie, _live}], count}. Dùng author_id làm tham số cách ly cho mọi op quản lý theo đúng từng acc.",
         "params": {},
         "example": {"op": "bot.list", "id": 11, "d": {}},
     },
     {
         "op": "bot.dashboard",
         "group": "bot",
-        "title": "Dashboard JSON tổng hợp",
-        "description": "Trả thông tin bot, groups, adv, globalSettings, stats, logs.",
+        "title": "Dashboard JSON tổng hợp theo Acc",
+        "description": "Trả {bot, groups, adv, globalSettings, stats, logs} riêng cho author_id chỉ định (đặt lite=true để bỏ mảng members giúp payload siêu nhẹ).",
         "params": {"author_id": "string?", "lite": "bool?"},
         "example": {"op": "bot.dashboard", "id": 12, "d": {"lite": True}},
     },
@@ -179,10 +179,10 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
     {
         "op": "bot.manual_login",
         "group": "bot",
-        "title": "Đăng nhập bằng IMEI + Cookie",
-        "description": "Thêm hoặc cập nhật tài khoản Zalo thủ công.",
-        "params": {"imei": "string", "cookie": "object|string", "prefix": "string?", "start": "bool?"},
-        "example": {"op": "bot.manual_login", "id": 19, "d": {"imei": "<IMEI>", "cookie": {"zpw_sek": "..."}, "start": True}},
+        "title": "Thêm / Đăng nhập Acc Zalo bằng IMEI + Cookie",
+        "description": "Lưu tài khoản thủ công (không qua QR), đồng bộ Turso login_json và khởi chạy nếu start=true. Bắt buộc cookie chứa zpw_sek. Trả {saved, started, msg, bots}.",
+        "params": {"imei": "string (required)", "cookie": "object|string chứa zpw_sek (required)", "author_id": "string?", "username": "string?", "prefix": "string?", "is_main_bot": "bool?", "start": "bool? (default true)"},
+        "example": {"op": "bot.manual_login", "id": 19, "d": {"imei": "<IMEI>", "cookie": {"zpw_sek": "..."}, "prefix": ",", "start": True}},
     },
     {
         "op": "bot.commands",
@@ -746,16 +746,16 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "op": "session.export",
         "group": "session",
         "title": "Xuất backup SESSION_JSON_B64",
-        "description": "Yêu cầu xác thực lại mật khẩu quản trị.",
+        "description": "Yêu cầu xác thực lại mật khẩu quản trị (có rate limit). Trả {b64, count} chứa toàn bộ login.json mã hoá Base64 để khôi phục hoặc chuyển host.",
         "params": {"password": "string (required)"},
         "example": {"op": "session.export", "id": 70, "d": {"password": "***"}},
     },
     {
         "op": "session.import",
         "group": "session",
-        "title": "Nhập lại session JSON/Base64",
-        "description": "Khôi phục danh sách tài khoản Zalo và tuỳ chọn tự chạy.",
-        "params": {"b64": "string|object", "start": "bool?"},
+        "title": "Nhập lại session JSON / Base64",
+        "description": "Khôi phục danh sách tài khoản Zalo hợp lệ (có imei + zpw_sek), ghi login.json + Turso và tuỳ chọn tự khởi chạy. Trả {imported, started}.",
+        "params": {"b64": "string|object (JSON hoặc Base64)", "start": "bool? (default true)"},
         "example": {"op": "session.import", "id": 71, "d": {"b64": "<BASE64>", "start": True}},
     },
 
@@ -796,6 +796,57 @@ def build_api_docs(
     """Build structured live API docs, connection guide, and copyable client snippets."""
     base = (base_url or "http://127.0.0.1:8080").rstrip("/")
     ws = ws_url or (base.replace("https://", "wss://").replace("http://", "ws://") + "/ws")
+
+    qr_flow_snippet = (
+        f"// LUỒNG ĐẦY ĐỦ: Đăng nhập Web → Mở WS → Tạo QR thêm Acc Zalo → Đồng bộ Box → Gửi tin\n"
+        f"const BASE = '{base}';\n"
+        f"// 1) Đăng nhập quản trị (lưu HttpOnly Cookie — không lộ token trên URL)\n"
+        f"await fetch(BASE + '/api/auth/login', {{\n"
+        f"  method: 'POST',\n"
+        f"  credentials: 'include',\n"
+        f"  headers: {{ 'Content-Type': 'application/json' }},\n"
+        f"  body: JSON.stringify({{ email: 'ADMIN_EMAIL', password: 'ADMIN_PASSWORD' }})\n"
+        f"}});\n\n"
+        f"// 2) Mở WebSocket hợp nhất\n"
+        f"const ws = new WebSocket('{ws}');\n"
+        f"let seq = 0; const pend = {{}};\n"
+        f"const call = (op, d = {{}}) => new Promise((res, rej) => {{\n"
+        f"  const id = ++seq; pend[id] = {{ res, rej }};\n"
+        f"  ws.send(JSON.stringify({{ op, id, d }}));\n"
+        f"}});\n\n"
+        f"// 3) Nhận phản hồi RPC + sự kiện realtime (qr, status, msg, out, event)\n"
+        f"ws.onmessage = async (e) => {{\n"
+        f"  const m = JSON.parse(e.data);\n"
+        f"  if (m.id && pend[m.id]) {{\n"
+        f"    m.ok ? pend[m.id].res(m.d) : pend[m.id].rej(m.e);\n"
+        f"    delete pend[m.id];\n"
+        f"    return;\n"
+        f"  }}\n"
+        f"  if (m.ev === 'qr') {{\n"
+        f"    const q = m.d; // {{ status, msg, img, code, attempt, max_attempts, account }}\n"
+        f"    console.log('[QR]', q.status, q.msg);\n"
+        f"    if (q.status === 'waiting_scan' && q.img) {{\n"
+        f"      // Gán thẳng vào thẻ <img id=\"qr\" /> để người dùng quét bằng app Zalo\n"
+        f"      document.querySelector('#qr').src = q.img;\n"
+        f"    }}\n"
+        f"    if (q.status === 'confirmed' && q.account) {{\n"
+        f"      const uid = q.account.uid;\n"
+        f"      console.log('Đã thêm acc Zalo:', q.account);\n"
+        f"      // 4) Lấy danh sách acc & đồng bộ Box (batch 25 nhóm/lần)\n"
+        f"      await call('bot.list');\n"
+        f"      const sync = await call('group.sync', {{ author_id: uid }});\n"
+        f"      const gid = sync.dashboard.groups[0]?.id;\n"
+        f"      if (gid) {{\n"
+        f"        // 5) Bật lắng nghe & gửi tin nhắn thử vào Box đầu tiên\n"
+        f"        await call('group.bot.toggle', {{ author_id: uid, groupId: gid, enabled: true }});\n"
+        f"        await call('zalo.send', {{ author_id: uid, threadId: gid, threadType: 'GROUP', text: 'Bot đã online!' }});\n"
+        f"      }}\n"
+        f"    }}\n"
+        f"  }}\n"
+        f"}};\n\n"
+        f"// 6) Bắt đầu tạo QR ngay khi WS mở\n"
+        f"ws.onopen = () => call('qr.start', {{ force: true }});"
+    )
 
     js_snippet = (
         f"// Browser / Web App (dùng HttpOnly Cookie — an toàn nhất)\n"
@@ -924,11 +975,127 @@ def build_api_docs(
             },
         },
         "snippets": {
+            "qr_flow": qr_flow_snippet,
             "javascript": js_snippet,
             "nodejs": node_snippet,
             "python": py_snippet,
             "curl": curl_snippet,
         },
+        "qr_events": {
+            "event_name": "qr",
+            "packet_example": {
+                "ev": "qr",
+                "d": {
+                    "status": "waiting_scan",
+                    "msg": "Mở app Zalo trên điện thoại và quét mã QR này!",
+                    "img": "data:image/png;base64,iVBORw0KGgo...",
+                    "code": "<QR_CODE_SESSION>",
+                    "attempt": 1,
+                    "max_attempts": 2,
+                    "updated_at": 1766412000,
+                    "account": None,
+                },
+            },
+            "states": [
+                {"status": "idle", "meaning": "Chưa có phiên quét QR hoặc đã hết số lần thử.", "action": "Hiển thị nút gọi qr.start ({force: true})."},
+                {"status": "generating", "meaning": "Server đang gọi Zalo API tạo mã QR mới (xem attempt/max_attempts).", "action": "Hiện spinner chờ; giữ img ẩn."},
+                {"status": "waiting_scan", "meaning": "Mã QR đã sẵn sàng (tối đa 120 giây). Trường d.img là Data URI PNG base64.", "action": "Gán <img src={d.img} /> cho người dùng quét bằng app Zalo."},
+                {"status": "waiting_confirm", "meaning": "Điện thoại đã quét mã, đang chờ bấm Xác nhận đăng nhập (tối đa 60 giây).", "action": "Ẩn QR cũ và nhắc user bấm Xác nhận trên điện thoại."},
+                {"status": "confirmed", "meaning": "Đăng nhập thành công! Server đã tự lưu cookie vào login.json + Turso và khởi động bot. d.account = {uid, username, prefix}.", "action": "Gọi bot.list + group.sync({author_id: d.account.uid})."},
+                {"status": "cancelled", "meaning": "Phiên QR đã bị huỷ bởi qr.cancel.", "action": "Đóng spinner, cho phép tạo QR lại."},
+                {"status": "error", "meaning": "Lỗi tạm khi tạo QR (server sẽ tự thử lại nếu còn attempt).", "action": "Hiện thông báo d.msg; có thể bấm qr.start ({force: true})."},
+            ],
+        },
+        "workflows": [
+            {
+                "id": "qr_add_account",
+                "title": "1. Thêm Acc Zalo qua QR & Backup",
+                "summary": "Quy trình không cần cookie: tạo QR qua WS, nhận ảnh base64 từ event qr, tự lưu & sync Turso khi quét xong; hỗ trợ thêm bằng IMEI+Cookie hoặc import/export backup.",
+                "steps": [
+                    {"title": "Tạo mã QR mới", "op": "qr.start", "d": {"force": True}, "note": "Server tự đẩy các frame {ev:'qr', d:{status, img, msg, account}}. Kênh qr được subscribe mặc định."},
+                    {"title": "Lấy lại trạng thái / ảnh QR (nếu reload trang)", "op": "qr.status", "d": {"include_img": True}, "note": "Trả ngay snapshot QR hiện tại kèm data URI ảnh."},
+                    {"title": "Huỷ phiên QR đang chờ", "op": "qr.cancel", "d": {}, "note": "Dừng thread chờ quét và xoá file QR tạm."},
+                    {"title": "Xác nhận acc mới đã online", "op": "bot.list", "d": {}, "note": "Lấy author_id và kiểm tra _live=true."},
+                    {"title": "Hoặc thêm thủ công bằng IMEI + Cookie", "op": "bot.manual_login", "d": {"imei": "<IMEI>", "cookie": {"zpw_sek": "<ZPW_SEK>"}, "prefix": ",", "start": True}, "note": "Dùng khi đã có sẵn cookie Zalo hợp lệ."},
+                    {"title": "Xuất / Nhập backup session", "op": "session.export", "d": {"password": "<ADMIN_PASSWORD>"}, "note": "Khôi phục bằng op session.import ({b64, start: true})."},
+                ],
+            },
+            {
+                "id": "multi_account",
+                "title": "2. Đa tài khoản & Cách ly author_id",
+                "summary": "Mỗi acc Zalo có cấu hình, ADV, ảnh nền, rep_react, fping/stping và cache nhóm riêng biệt. Truyền đúng author_id để không bao giờ tác động nhầm acc khác.",
+                "steps": [
+                    {"title": "Lấy danh sách toàn bộ Acc Zalo", "op": "bot.list", "d": {}, "note": "Mỗi bot có author_id, username, prefix, is_main_bot, _live."},
+                    {"title": "Xem tổng quan cấu hình riêng 1 Acc", "op": "account.settings.get", "d": {"author_id": "<ZALO_UID>"}, "note": "Trả globalSettings, adv riêng, bg riêng, style, antiThresholds, aclCount."},
+                    {"title": "Đổi prefix realtime (không cần restart)", "op": "bot.update", "d": {"author_id": "<ZALO_UID>", "prefix": "."}, "note": "Áp dụng ngay trên bot đang chạy."},
+                    {"title": "Bật / Dừng / Khởi động lại Acc", "op": "bot.restart", "d": {"author_id": "<ZALO_UID>"}, "note": "Tương tự có bot.start và bot.stop (bỏ author_id = tất cả)."},
+                    {"title": "Sao chép cấu hình giữa 2 Acc", "op": "account.settings.copy", "d": {"from_author_id": "<UID1>", "to_author_id": "<UID2>", "copyGlobal": True, "copyStyle": True, "copyThresholds": True, "copyAdv": True, "copyAcl": False}, "note": "Không động vào cookie/IMEI của acc đích."},
+                ],
+            },
+            {
+                "id": "box_chat_commands",
+                "title": "3. Quản lý Box, Chat trực tiếp & Lệnh riêng",
+                "summary": "Đồng bộ danh sách Box nhanh (batch 25 nhóm/lần), bật lắng nghe (botOn), chat trực tiếp như Zalo và bật/tắt từng lệnh riêng theo Box.",
+                "steps": [
+                    {"title": "Đồng bộ Box từ Zalo (batch 25 nhóm/req)", "op": "group.sync", "d": {"author_id": "<ZALO_UID>"}, "note": "Tự harvest tên thành viên có sẵn trong currentMems và lưu Turso."},
+                    {"title": "Liệt kê / Tìm kiếm Box không dấu", "op": "group.list", "d": {"author_id": "<ZALO_UID>", "q": "", "limit": 200}, "note": "Tự auto-sync (throttle 30s) nếu cache <= 2 nhóm."},
+                    {"title": "Bật/Tắt lắng nghe cho Box (botOn)", "op": "group.bot.toggle", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "enabled": True}, "note": "Phải bật botOn thì 15 lá chắn Anti & lệnh thành viên mới hoạt động."},
+                    {"title": "Đăng ký nhận tin nhắn realtime", "op": "sub", "d": {"channels": ["msg", "out", "event"]}, "note": "Nhận event msg (đến) và out (bot gửi) lọc theo tid === groupId."},
+                    {"title": "Tải lịch sử chat Box & Gửi tin", "op": "group.messages.list", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "limit": 80}, "note": "Gửi tin bằng zalo.send ({author_id, threadId, threadType:'GROUP', text})."},
+                    {"title": "Xem & Bật/Tắt lệnh riêng cho Box", "op": "group.commands.get", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>"}, "note": "Tắt 1 lệnh bằng group.commands.toggle ({author_id, groupId, name:'meme', enabled:false})."},
+                ],
+            },
+            {
+                "id": "anti_events_multibox",
+                "title": "4. 15 Anti, 9 Sự kiện & Multi-Box",
+                "summary": "Toàn bộ 15 lá chắn Anti (13 list + antiBadWord + testMode) và 9 sự kiện nhóm (bao gồm chống thu hồi chat.undo) chỉ chạy trên Box đã bật lắng nghe (botOn=true).",
+                "steps": [
+                    {"title": "Bật/Tắt nhanh 1 lá chắn Anti", "op": "group.anti.set", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "shield": "antiQR", "enabled": True}, "note": "antiQR chỉ xoá mã QR giải mã được, không xoá ảnh thường."},
+                    {"title": "Bật/Tắt tất cả 15 Anti cho Box", "op": "group.anti.toggle_all", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "enabled": True}, "note": "Hoặc dùng scopeAll=true để áp toàn bộ Box."},
+                    {"title": "Cập nhật hàng loạt Multi-Box", "op": "group.batch.update", "d": {"author_id": "<ZALO_UID>", "groupIds": ["<GID1>", "<GID2>"], "botOn": True, "anti": {"antiUrl": True, "antiQR": True, "antiSpam": True}}, "note": "Áp cùng lúc botOn, dlAuto, isSlientAll, 15 Anti và 9 Event."},
+                    {"title": "Copy cấu hình từ Box mẫu sang nhiều Box", "op": "group.settings.copy", "d": {"author_id": "<ZALO_UID>", "fromGroupId": "<SRC_GID>", "toGroupIds": ["<DST1>", "<DST2>"]}, "note": "Sao chép toàn bộ thiết lập của Box nguồn."},
+                    {"title": "Đặt từ cấm & Ngưỡng kick", "op": "group.badwords.update", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "words": ["scam", "lua dao"], "enabled": True}, "note": "Đặt ngưỡng vi phạm bằng anti.threshold.set ({threshold:7, applyAll:true})."},
+                    {"title": "Bật/Tắt 9 thông báo sự kiện nhóm", "op": "group.events.toggle_all", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "enabled": True}, "note": "Hoặc từng key bằng group.events.set (welcomeOn..joinRequestOn)."},
+                ],
+            },
+            {
+                "id": "adv_bg_per_account",
+                "title": "5. Quảng cáo (ADV) & Ảnh nền (BG) riêng Acc",
+                "summary": "Lưu tách biệt theo author_id (adv_<uid>.json & bg_<uid>.jpg), tự đồng bộ Turso adv:<uid>.",
+                "steps": [
+                    {"title": "Đọc cấu hình ADV riêng Acc", "op": "adv.get", "d": {"author_id": "<ZALO_UID>"}, "note": "Trả on, text_enabled, interval_min, content, mode, allowGroups, disableGroups, card."},
+                    {"title": "Xem danh sách nhóm được phép gửi ADV", "op": "adv.groups.list", "d": {"author_id": "<ZALO_UID>"}, "note": "Thêm sync:true để đồng bộ nhóm mới nhất từ Zalo."},
+                    {"title": "Chọn nhóm gửi ADV", "op": "adv.groups.update", "d": {"author_id": "<ZALO_UID>", "mode": "allow", "allowGroups": ["<GID1>", "<GID2>"]}, "note": "Hoặc toggle từng nhóm: {author_id, groupId, allowed:true}."},
+                    {"title": "Lưu nội dung / chu kỳ & Gửi thử ngay", "op": "adv.update", "d": {"author_id": "<ZALO_UID>", "on": True, "text_enabled": True, "interval_min": 60, "content": "Nội dung ADV", "compact": True}, "note": "Kích hoạt gửi ngay bằng adv.broadcast ({author_id})."},
+                    {"title": "Đặt ảnh nền riêng cho Acc", "op": "bg.set", "d": {"author_id": "<ZALO_UID>", "scope": "account", "image_url": "https://example.com/bg.jpg"}, "note": "Hoặc truyền image_b64 (tối đa 5MB). Xem trước qua GET /bg/preview?uid=<ZALO_UID>."},
+                ],
+            },
+            {
+                "id": "global_style_icon",
+                "title": "6. Tính năng toàn cục, Style chữ & Icon",
+                "summary": "Bật/tắt các cờ cấp tài khoản (bao gồm antiAdd tự rời nhóm khi bị add), chỉnh cỡ/kiểu chữ (gồm gcv_all & mix_all) và gửi icon/sticker.",
+                "steps": [
+                    {"title": "Lấy toàn bộ trạng thái tính năng Acc", "op": "features.get", "d": {"author_id": "<ZALO_UID>"}, "note": "Gồm globalSettings, antiAdd, repReact, dlAuto, maintenance, antiThresholds, style."},
+                    {"title": "Bật/Tắt bất kỳ tính năng nào", "op": "features.toggle", "d": {"author_id": "<ZALO_UID>", "feature": "antiAdd", "enabled": True}, "note": "Hỗ trợ privateChatOff, ghostStatus, undoMode, autoAcceptFriend, antiAdd, cmdAutoReact, repReact..."},
+                    {"title": "Chỉnh cỡ & kiểu chữ phản hồi bot", "op": "bot.style.update", "d": {"author_id": "<ZALO_UID>", "titleFontSize": 14, "bodyFontSize": 12, "bold_all": True, "gc_all": False, "gcv_all": False, "italic_all": False, "mix_all": False}, "note": "Áp dụng cho cả tin style thường và MessageHelper._buildStyled."},
+                    {"title": "Cài đặt auto-react & rep-react riêng Acc", "op": "icon.settings.update", "d": {"author_id": "<ZALO_UID>", "cmdAutoReact": True, "cmdReactIcon": "/-thanks"}, "note": "Thả icon vào tin nhắn cụ thể bằng zalo.react (alias: zalo.icon)."},
+                    {"title": "Gửi sticker Zalo", "op": "zalo.sticker", "d": {"author_id": "<ZALO_UID>", "threadId": "<TID>", "stickerId": 1, "cateId": 1, "threadType": "GROUP"}, "note": "Gọi đúng tài khoản author_id."},
+                ],
+            },
+            {
+                "id": "users_acl_checkin_system",
+                "title": "7. Tìm User, ACL, Điểm danh Web & Hệ thống",
+                "summary": "Tìm người dùng theo tên không dấu, cấp quyền/miễn trừ Anti, cấu hình token sangdev.online (1 lần/ngày VN) và quản lý bật/tắt nhóm API.",
+                "steps": [
+                    {"title": "Đồng bộ bạn bè vào cache tìm tên", "op": "user.friends.sync", "d": {"author_id": "<ZALO_UID>"}, "note": "Gọi 1 lần để tìm user theo tên thật trong mọi nhóm."},
+                    {"title": "Tìm kiếm người dùng theo tên không dấu", "op": "user.search", "d": {"author_id": "<ZALO_UID>", "q": "sang", "limit": 20}, "note": "Trả UID, tên, avatar, nhóm chung, webId và các cờ quyền."},
+                    {"title": "Cấp quyền Admin / Chặn / Miễn trừ Anti", "op": "user.role.action", "d": {"author_id": "<ZALO_UID>", "uid": "<USER_UID>", "action": "add_admin", "compact": True}, "note": "Miễn trừ anti bằng group.acl.set ({author_id, uid, action:'grant', flag:'bypass'})."},
+                    {"title": "Cấu hình Token Điểm danh Web (sangdev.online)", "op": "checkin.config.update", "d": {"enabled": True, "api_base": "https://sangdev.online", "auth_token": "<WEB_API_TOKEN>"}, "note": "Kiểm tra token bằng checkin.test ({web_id:1}). Giới hạn cứng 1 lần/ngày VN."},
+                    {"title": "Bật/Tắt từng nhóm API WS", "op": "api.config.update", "d": {"group": "adv", "on": True}, "note": "Core ops luôn mở. Xem trạng thái bằng api.config.get."},
+                    {"title": "Sức khoẻ hệ thống & Sync Turso", "op": "system.health", "d": {}, "note": "Đẩy ngay dữ liệu lên Turso bằng system.turso.sync ({action:'push'})."},
+                ],
+            },
+        ],
         "architecture_notes": [
             "Cách ly tuyệt đối theo từng tài khoản Zalo: settings (Data-<uid>.json), ADV (adv_<uid>.json), ảnh nền (bg_<uid>.jpg), rep_react (<uid>), fping/stping (<uid>:<gid>), groups/members cache và WS client đều tách riêng (truyền author_id offline sẽ báo lỗi thay vì fallback sang acc khác).",
             "15 lá chắn Anti theo Box (13 list + antiBadWord + testMode) và 9 thông báo sự kiện (bao gồm chống thu hồi chat.undo) chỉ chạy trên Box đã bật lắng nghe (botOn=true).",

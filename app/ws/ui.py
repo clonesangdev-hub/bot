@@ -634,12 +634,25 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
       </h3>
       <div id="docsEndpoints" style="display:grid;gap:6px"><div class="mu">Đang tải thông tin kết nối...</div></div>
       <div id="docsAuth" style="display:grid;gap:6px;margin-top:4px"></div>
+      <div id="docsNotes" style="display:grid;gap:5px;margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h3>Quy trình tích hợp chi tiết (Thêm Acc Zalo QR, Đa Acc, Box, Anti, ADV, Check-in)</h3>
+      <div id="docsWfTabs" class="chips"></div>
+      <div id="docsWfSummary" class="mu" style="font-size:12px"></div>
+      <div id="docsWfBody" style="display:grid;gap:7px"></div>
+      <div style="margin-top:6px">
+        <b style="color:var(--ac);font-size:12px">Bảng trạng thái sự kiện QR WebSocket (<code>ev: "qr"</code>)</b>
+        <div id="docsQrStates" style="overflow:auto;margin-top:6px"></div>
+      </div>
     </div>
 
     <div class="card">
       <h3>Code mẫu kết nối
         <span class="row">
-          <button class="chip active" data-snip="javascript">JavaScript</button>
+          <button class="chip active" data-snip="qr_flow">QR Login Full (JS)</button>
+          <button class="chip" data-snip="javascript">JavaScript</button>
           <button class="chip" data-snip="nodejs">Node.js</button>
           <button class="chip" data-snip="python">Python</button>
           <button class="chip" data-snip="curl">cURL</button>
@@ -677,7 +690,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
 (function(){
   'use strict';
   let ws = null, seq = 0, retry = 1000, retryTimer = null, pend = {}, liveOn = false, loggedIn = false, apiEnabled = true;
-  let botsCache = [], docsCache = null, curSnip = 'javascript', curOpGrp = 'all';
+  let botsCache = [], docsCache = null, curSnip = 'qr_flow', curOpGrp = 'all', curWfId = 'qr_add_account';
   let grpCache = [], cmdCache = [], dlAutoSet = new Set(), muteAllMap = {}, multiSel = new Set(), curMemFilter = 'all';
   let advGrpCache = [], userSearchTimer = null, boxFilter = 'all', curSubTab = 'chat', multiOpen = false, boxCmdCache = [];
 
@@ -1412,12 +1425,54 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     $('docsAuth').innerHTML = (conn.auth_methods || []).map(a =>
       `<div class="opItem"><b>${esc(a.title)}</b><div class="mu" style="font-size:12px">${(a.steps || []).map(s => '• ' + esc(s)).join('<br>')}</div></div>`
     ).join('');
+    const notes = docsCache.architecture_notes || [];
+    if ($('docsNotes')) {
+      $('docsNotes').innerHTML = notes.length
+        ? `<div class="opItem"><b style="color:var(--ok)">Quy tắc hệ thống &amp; Cách ly tài khoản (v${esc(docsCache.version || '')})</b><div class="mu" style="font-size:12px">${notes.map(n => '• ' + esc(n)).join('<br>')}</div></div>`
+        : '';
+    }
+    renderWorkflows();
+    renderQrStates();
     renderSnippet();
     const grps = ['all'].concat(Array.from(new Set((docsCache.ops || []).map(o => o.group))));
     $('opsGrpFilter').innerHTML = grps.map(g =>
       `<button class="chip ${curOpGrp === g ? 'active' : ''}" data-op-grp="${esc(g)}">${esc(g === 'all' ? 'Tất cả' : g)}</button>`
     ).join('');
     renderOpsList();
+  }
+
+  function renderWorkflows() {
+    const wfs = (docsCache && docsCache.workflows) || [];
+    if (!wfs.length || !$('docsWfTabs')) return;
+    if (!wfs.some(w => w.id === curWfId)) curWfId = wfs[0].id;
+    $('docsWfTabs').innerHTML = wfs.map(w =>
+      `<button class="chip ${w.id === curWfId ? 'active' : ''}" data-wf="${esc(w.id)}">${esc(w.title)}</button>`
+    ).join('');
+    const wf = wfs.find(w => w.id === curWfId) || wfs[0];
+    $('docsWfSummary').textContent = wf.summary || '';
+    $('docsWfBody').innerHTML = (wf.steps || []).map((st, idx) => {
+      const dStr = JSON.stringify(st.d || {});
+      return `<div class="opItem">
+        <div class="opHead">
+          <span><b>Bước ${idx + 1}: ${esc(st.title)}</b> <span class="opName">${esc(st.op)}</span></span>
+          <span class="row">
+            <button class="sm" data-copy="${esc(JSON.stringify({op: st.op, id: idx + 1, d: st.d || {}}))}">Copy</button>
+            <button class="sm p" data-try-op="${esc(st.op)}" data-try-d="${esc(dStr)}">Nạp vào Tester</button>
+          </span>
+        </div>
+        <div class="mu" style="font-size:12px">${esc(st.note || '')}</div>
+        <div style="font:11px ui-monospace,monospace;color:#93c5fd">d: ${esc(dStr)}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderQrStates() {
+    const qe = docsCache && docsCache.qr_events;
+    if (!qe || !$('docsQrStates')) return;
+    const rows = (qe.states || []).map(s =>
+      `<tr><td><span class="tag t-ws">${esc(s.status)}</span></td><td>${esc(s.meaning)}</td><td class="mu">${esc(s.action)}</td></tr>`
+    ).join('');
+    $('docsQrStates').innerHTML = `<table><thead><tr><th>status</th><th>Ý nghĩa</th><th>Xử lý trên Web/Client</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
 
   function renderSnippet() {
@@ -1428,19 +1483,24 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
 
   function renderOpsList() {
     if (!docsCache) return;
-    const q = ($('opsSearch').value || '').trim().toLowerCase();
+    const q = stripVn(($('opsSearch').value || '').trim());
     const list = (docsCache.ops || []).filter(o => {
       if (curOpGrp !== 'all' && o.group !== curOpGrp) return false;
       if (!q) return true;
-      return String(o.op).toLowerCase().includes(q) || String(o.title).toLowerCase().includes(q) || String(o.description).toLowerCase().includes(q);
+      return stripVn(o.op).includes(q) || stripVn(o.title).includes(q) || stripVn(o.description).includes(q);
     });
     $('opsCount').textContent = String(list.length);
     $('opsListBox').innerHTML = list.map(o => {
-      const exStr = JSON.stringify(o.example ? o.example.d : {});
+      const exObj = o.example ? o.example : {op: o.op, id: 1, d: {}};
+      const exStr = JSON.stringify(exObj.d || {});
+      const pktStr = JSON.stringify(exObj);
       return `<div class="opItem">
         <div class="opHead">
           <span><span class="opName">${esc(o.op)}</span> <span class="tag">${esc(o.group)}</span> <b>${esc(o.title)}</b></span>
-          <button class="sm p" data-try-op="${esc(o.op)}" data-try-d="${esc(exStr)}">Thử ngay</button>
+          <span class="row">
+            <button class="sm" data-copy="${esc(pktStr)}">Copy JSON</button>
+            <button class="sm p" data-try-op="${esc(o.op)}" data-try-d="${esc(exStr)}">Thử ngay</button>
+          </span>
         </div>
         <div class="mu" style="font-size:12px">${esc(o.description)}</div>
         <div style="font:11px ui-monospace,monospace;color:#93c5fd">d: ${esc(JSON.stringify(o.params || {}))}</div>
@@ -1812,6 +1872,20 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   document.querySelectorAll('button[data-snip]').forEach(b => b.addEventListener('click', () => { curSnip = b.dataset.snip; renderSnippet(); }));
   $('btnCopySnip').addEventListener('click', () => copyText($('docsSnippet').textContent, $('btnCopySnip')));
   $('docsEndpoints').addEventListener('click', ev => { const b = ev.target.closest('button[data-copy]'); if (b) copyText(b.dataset.copy, b); });
+  $('docsWfTabs').addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-wf]'); if (!b) return;
+    curWfId = b.dataset.wf; renderWorkflows();
+  });
+  $('docsWfBody').addEventListener('click', ev => {
+    const bc = ev.target.closest('button[data-copy]');
+    if (bc) { copyText(bc.dataset.copy, bc); return; }
+    const bt = ev.target.closest('button[data-try-op]');
+    if (!bt) return;
+    $('tryOp').value = bt.dataset.tryOp;
+    try { $('tryData').value = JSON.stringify(JSON.parse(bt.dataset.tryD || '{}'), null, 2); } catch (e) { $('tryData').value = '{}'; }
+    $('tryOut').textContent = 'Đã nạp mẫu bước này. Bấm "Gửi qua WebSocket" để chạy!';
+    $('tryOp').scrollIntoView({behavior: 'smooth', block: 'center'});
+  });
   $('opsSearch').addEventListener('input', renderOpsList);
   $('opsGrpFilter').addEventListener('click', ev => {
     const b = ev.target.closest('button[data-op-grp]'); if (!b) return;
@@ -1820,6 +1894,8 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     renderOpsList();
   });
   $('opsListBox').addEventListener('click', ev => {
+    const bc = ev.target.closest('button[data-copy]');
+    if (bc) { copyText(bc.dataset.copy, bc); return; }
     const b = ev.target.closest('button[data-try-op]'); if (!b) return;
     $('tryOp').value = b.dataset.tryOp;
     try { $('tryData').value = JSON.stringify(JSON.parse(b.dataset.tryD || '{}'), null, 2); } catch (e) { $('tryData').value = '{}'; }
