@@ -1045,11 +1045,17 @@ class WSGateway:
         )
         enabled = os.environ.get("KEEPALIVE_ENABLED", "1") != "0" and bool(target)
         try:
-            interval = max(60, int(os.environ.get("KEEPALIVE_INTERVAL", "780")))
+            interval = max(60, int(os.environ.get("KEEPALIVE_INTERVAL", "540")))
         except Exception:
-            interval = 780
+            interval = 540
         url = target.rstrip("/") + "/health" if target else ""
-        self._ka_state.update({"enabled": enabled, "url": url, "interval": interval})
+        self._ka_state.update({
+            "enabled": enabled,
+            "url": url,
+            "interval": interval,
+            "last_status": None,
+            "last_error": "",
+        })
         if not enabled:
             return
         import aiohttp
@@ -1057,24 +1063,34 @@ class WSGateway:
         assert self._stop_async is not None
         async with aiohttp.ClientSession(timeout=timeout) as session:
             while not self._stop_async.is_set():
+                idle_for = time.time() - self._last_inbound_ts
+                if idle_for < (interval - 10):
+                    # Sleep ONLY the remaining time until idle reaches `interval` (never overshoot 15m).
+                    wait_s = max(15.0, interval - idle_for)
+                    self._ka_state["skipped"] = int(self._ka_state.get("skipped", 0)) + 1
+                    try:
+                        await asyncio.wait_for(self._stop_async.wait(), timeout=wait_s)
+                        break
+                    except asyncio.TimeoutError:
+                        continue
                 try:
-                    await asyncio.wait_for(self._stop_async.wait(), timeout=interval)
+                    async with session.get(url) as resp:
+                        self._ka_state["last_status"] = resp.status
+                        self._ka_state["last_ok"] = 200 <= resp.status < 400
+                        self._ka_state["last_error"] = ""
+                        self._ka_state["count"] = int(self._ka_state.get("count", 0)) + 1
+                        self._ka_state["last_ts"] = int(time.time())
+                        if self._ka_state["last_ok"]:
+                            self._last_inbound_ts = time.time()
+                except Exception as e:
+                    self._ka_state["last_ok"] = False
+                    self._ka_state["last_error"] = str(e)[:120]
+                    self._ka_state["last_ts"] = int(time.time())
+                try:
+                    await asyncio.wait_for(self._stop_async.wait(), timeout=interval if self._ka_state.get("last_ok") else 60)
                     break
                 except asyncio.TimeoutError:
                     pass
-                # Skip self-ping if inbound traffic already kept Render awake.
-                idle_for = time.time() - self._last_inbound_ts
-                if idle_for < (interval - 30):
-                    self._ka_state["skipped"] = int(self._ka_state.get("skipped", 0)) + 1
-                    continue
-                try:
-                    async with session.head(url) as resp:
-                        self._ka_state["last_ok"] = 200 <= resp.status < 400
-                        self._ka_state["count"] = int(self._ka_state.get("count", 0)) + 1
-                        self._ka_state["last_ts"] = int(time.time())
-                except Exception:
-                    self._ka_state["last_ok"] = False
-                    self._ka_state["last_ts"] = int(time.time())
 
     async def _serve(self) -> None:
         self._stop_async = asyncio.Event()

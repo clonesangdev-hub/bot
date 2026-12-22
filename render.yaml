@@ -28,7 +28,7 @@ services:
       - key: KEEPALIVE_ENABLED
         value: "1"
       - key: KEEPALIVE_INTERVAL
-        value: "780"
+        value: "540"
       - key: WS_STORE_MAX_ITEMS
         value: "200"
       - key: WS_STORE_MAX_TEXT

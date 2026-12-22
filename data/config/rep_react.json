@@ -1,8 +1,1 @@
-{
-    "enabled": false,
-    "chance": 100,
-    "custom_icons": [
-        "Binz Yêu Em"
-    ],
-    "removed_defaults": []
-}
+{"enabled":false,"chance":40,"custom_icons":[],"removed_defaults":[]}

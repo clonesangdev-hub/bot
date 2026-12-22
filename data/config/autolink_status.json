@@ -1,5 +1,1 @@
-{
-    "on": false,
-    "interval_min": 1,
-    "last_autolink_time": 0
-}
+{"on":false,"interval_min":60,"last_autolink_time":0}

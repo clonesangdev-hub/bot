@@ -108,9 +108,32 @@ def main():
                     logger.warning("Cookie cũ hết hạn — tự động tạo mã QR mới qua WebSocket...")
                     qr_manager.start(stop_event=shutdown_event)
 
-        # 4. Stay alive indefinitely on Render/hosting (never exit on empty cookie).
+        # 4. Stay alive indefinitely on Render/hosting + self-heal dead listeners.
+        last_sup_check = time.time()
         while not shutdown_event.is_set():
             time.sleep(1)
+            now = time.time()
+            if (now - last_sup_check) >= 30:
+                last_sup_check = now
+                try:
+                    if (
+                        not has_alive_listeners()
+                        and not has_expired_login()
+                        and not is_manually_stopped()
+                        and not qr_manager.is_running()
+                    ):
+                        _, valid_now = _load_valid_items()
+                        if valid_now:
+                            logger.warning("[supervisor] Phát hiện listener đã dừng — tự động kết nối lại sau 15s...")
+                            for _ in range(15):
+                                if shutdown_event.is_set() or is_manually_stopped():
+                                    break
+                                time.sleep(1)
+                            if not shutdown_event.is_set() and not is_manually_stopped() and not has_alive_listeners():
+                                start_threads(valid_now)
+                                ws_hub.publish("status", ws_hub.build_status(), force=True)
+                except Exception as sup_err:
+                    logger.warning(f"[supervisor] lỗi: {sup_err}")
     except KeyboardInterrupt:
         logger.info("Đang dừng bot...")
     except Exception as e:

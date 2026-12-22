@@ -2,6 +2,7 @@ from .index import *
 
 _listen_threads: List[threading.Thread] = []
 _expired_login_detected: bool = False
+_manual_stopped: bool = False
 _active_lock = threading.Lock()
 _active_clients: Dict[str, object] = {}
 _expired_callback = None
@@ -30,6 +31,10 @@ def has_alive_listeners() -> bool:
 
 def has_expired_login() -> bool:
     return _expired_login_detected
+
+
+def is_manually_stopped() -> bool:
+    return _manual_stopped
 
 
 def get_main_client():
@@ -79,7 +84,8 @@ def _safe_stop_client(client) -> None:
 
 
 def stop_bot_by_id(bot_id: Optional[str] = None) -> int:
-    global mainclient
+    global mainclient, _manual_stopped
+    _manual_stopped = True
     stopped = 0
     targets = []
     with _active_lock:
@@ -198,8 +204,10 @@ def run_bot(
 
 
 def start_bot_item(item: Dict) -> Tuple[bool, str]:
+    global _manual_stopped
     if not isinstance(item, dict):
         return False, "Invalid bot item"
+    _manual_stopped = False
     imei = item.get("imei", "")
     session_cookies = item.get("session_cookies", {})
     prefix = item.get("prefix") or item.get("group_prefix") or item.get("private_prefix") or ","
@@ -216,8 +224,9 @@ def start_bot_item(item: Dict) -> Tuple[bool, str]:
 
 
 def start_threads(data: List[Dict]) -> None:
-    global _expired_login_detected
+    global _expired_login_detected, _manual_stopped
     _expired_login_detected = False
+    _manual_stopped = False
     with _active_lock:
         _listen_threads.clear()
     threads = []

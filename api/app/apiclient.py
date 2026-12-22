@@ -350,6 +350,8 @@ class ZaloAPI(*ApisMethod):
             self._ping_failures = 0
             self._last_ws_open = time.time()
             self.onListening()
+            if getattr(self, "ping_interval", None) is None:
+                self.ws_ping_scheduler()
         def on_close(ws, status_code, msg):
             logger.info(f"WebSocket connection closed: {status_code} - {msg}")
             self.listening = False
@@ -391,8 +393,12 @@ class ZaloAPI(*ApisMethod):
                     return logger.error("Unable to decrypt data because key not found")
                 parsedData = utilzone.zws_decode(parsed, self.ws_key)
                 if version == 1 and cmd == 3000 and subCmd == 0:
-                    logger.warning("Another connection is opened, closing this one")
-                    self._should_reconnect = False
+                    if os.environ.get("STOP_ON_DUPLICATE_WS") == "1":
+                        logger.warning("Another connection is opened, stopping (STOP_ON_DUPLICATE_WS=1)")
+                        self._should_reconnect = False
+                    else:
+                        logger.warning("Another connection is opened, waiting 30s before reconnecting...")
+                        self._dup_backoff = 30
                     ws.close()
                 elif version == 1 and cmd == 501 and subCmd == 0:
                     userMsgs = parsedData["data"]["msgs"]
@@ -495,7 +501,10 @@ class ZaloAPI(*ApisMethod):
         if not isinstance(reconnect, int):
             reconnect = 5
         self._should_reconnect = True
-        ws.run_forever()
+        try:
+            ws.run_forever(ping_interval=30, ping_timeout=15)
+        except TypeError:
+            ws.run_forever()
     def ws_ping_scheduler(self):
         if not getattr(self, "_should_reconnect", True) or not getattr(self, "listening", False):
             return
@@ -540,7 +549,7 @@ class ZaloAPI(*ApisMethod):
                 if old_t is not None and old_t is not threading.current_thread():
                     old_t.cancel()
                 if getattr(self, "_should_reconnect", True) and getattr(self, "listening", False):
-                    t = threading.Timer(60, self.ws_ping_scheduler)
+                    t = threading.Timer(45, self.ws_ping_scheduler)
                     t.daemon = True
                     self.ping_interval = t
                     self.ping_interval.start()
@@ -555,6 +564,7 @@ class ZaloAPI(*ApisMethod):
         consecutive_fails = 0
         while True:
             self._last_ws_open = 0.0
+            self._dup_backoff = 0
             try:
                 self._listen(thread, reconnect)
             except Exception as e:
@@ -562,12 +572,26 @@ class ZaloAPI(*ApisMethod):
             if not self._should_reconnect:
                 logger.info("Auto reconnect disabled, stopping.")
                 break
+            dup_wait = int(getattr(self, "_dup_backoff", 0) or 0)
             if self._last_ws_open > 0 and (time.time() - self._last_ws_open) >= 30:
                 consecutive_fails = 0
             else:
                 consecutive_fails += 1
+            if consecutive_fails >= 2 and getattr(self, "_imei", None):
+                try:
+                    logger.info("Refreshing Zalo WS endpoint & secret key via getLoginInfo...")
+                    self._state._config.pop("secret_key", None)
+                    self._state.login("</>", "</>", self._imei)
+                except Exception as ref_err:
+                    err_s = str(ref_err)
+                    if "#102" in err_s or "ZaloLoginError" in type(ref_err).__name__:
+                        logger.critical(f"Cookie hết hạn khi reconnect: {err_s}")
+                        self._should_reconnect = False
+                        self.onErrorCallBack(ref_err)
+                        break
+                    logger.warning(f"Refresh loginInfo thất bại: {ref_err}")
             base_delay = max(reconnect, 5)
-            delay = base_delay if consecutive_fails == 0 else min(60, base_delay * (2 ** min(consecutive_fails - 1, 4)))
+            delay = max(dup_wait, base_delay if consecutive_fails == 0 else min(120, base_delay * (2 ** min(consecutive_fails - 1, 5))))
             logger.info(f"Reconnecting in {delay} seconds...")
             for _ in range(int(delay)):
                 if not self._should_reconnect:

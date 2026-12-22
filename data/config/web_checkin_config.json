@@ -1,9 +1,1 @@
-{
-  "api_base": "https://sangdev.online",
-  "auth_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOjEsImlhdCI6MTc5NzY1MTEzNSwiZXhwIjoxNzk4MjU1OTM1fQ.BYyNoTQh5SG6dfQNXTf4rBl0bW4IylatLvoDEkrCjnQ",
-  "fixed_amount": null,
-  "streak_rewards": [1000, 1500, 2000, 2500, 3000, 4000, 5000],
-  "description_template": "Điểm danh Zalo (Ngày {day})",
-  "verify_user_on_link": true,
-  "timeout_seconds": 15
-}
+{"api_base":"","auth_token":"","fixed_amount":null,"streak_rewards":[1000,1500,2000,2500,3000,4000,5000],"description_template":"Điểm danh Zalo (Ngày {day})","verify_user_on_link":true,"timeout_seconds":15}

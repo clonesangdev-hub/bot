@@ -1,17 +1,1 @@
-{
-    "enabled": true,
-    "burst_count": 1,
-    "delay_ms": 1,
-    "custom_icons": [
-        "ok sếpppppp",
-        "Binz Yêu Em",
-        "gay"
-    ],
-    "removed_defaults": [
-        "😆",
-        "👍",
-        "😮",
-        "🔥",
-        "✨"
-    ]
-}
+{"enabled":false,"burst_count":1,"delay_ms":1,"custom_icons":[],"removed_defaults":[]}
