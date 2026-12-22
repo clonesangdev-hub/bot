@@ -6,6 +6,7 @@ from src.services.pillow.eventCard import draw_event_card, draw_join_leave_card
 from src.command.antimanager.antiadd import handle_antiadd_event, is_antiadd_active
 from src.command.antimanager.antisetup import handle_antisetup_event, is_antisetup_active
 from src.command.chat_bot.approveMembers import handle_join_request_event
+from src.command.groupBot.luat import build_welcome_caption
 from PIL import Image
 import os
 SETTING_LABELS = {
@@ -85,7 +86,7 @@ def _send_join_leave_card(self, groupId: str, groupName: str, data: dict, mode: 
             os.remove(path)
         except Exception:
             pass
-def _send_card(self, groupId: str, data: dict, mode: str):
+def _send_card(self, groupId: str, data: dict, mode: str, caption_msg=None):
     path = f"data/assets/cache/image/event_{groupId}_{mode}.jpg"
     try:
         cfg = _cfg(self.uid, groupId)
@@ -105,7 +106,7 @@ def _send_card(self, groupId: str, data: dict, mode: str):
             type=ThreadType.GROUP,
             width=w,
             height=h,
-            message=None,
+            message=caption_msg,
             ttl=86000000,
         )
     except Exception as e:
@@ -169,12 +170,17 @@ def ZaloEventHandle(self, eventData, eventType):
     print(f"[DEBUG ZaloEventHandle] eventType={eventType!r} groupId={groupId!r} cfg={cfg!r}")
     if eventType == GroupEventType.JOIN and cfg.get("welcomeOn"):
         count = _get_group_member_count(self, groupId)
+        caption_msg = None
+        try:
+            caption_msg = build_welcome_caption(self, groupId, uid, name, groupName, count)
+        except Exception as _wc_err:
+            print(f"[zaloEvent.welcome_caption] error: {_wc_err}")
         _send_card(self, groupId, {
             "name":         name,
             "avatar_url":   avatar,
             "member_count": count,
             "group_name":   groupName,
-        }, mode="welcome")
+        }, mode="welcome", caption_msg=caption_msg)
     elif eventType == GroupEventType.LEAVE and cfg.get("leaveOn"):
         count = _get_group_member_count(self, groupId)
         _send_card(self, groupId, {

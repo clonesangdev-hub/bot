@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List
 
-DOC_VERSION = "2.2"
+DOC_VERSION = "2.3"
 
 _OPS_CATALOG: List[Dict[str, Any]] = [
     # --- CORE ---
@@ -419,6 +419,22 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "description": "Cho phép bật/tắt 1 lệnh, danh sách names hoặc tất cả lệnh chỉ riêng trong box đã chọn.",
         "params": {"author_id": "string?", "groupId": "string", "name": "string?", "names": "string[]?", "all": "bool?", "enabled": "bool"},
         "example": {"op": "group.commands.toggle", "id": 393, "d": {"groupId": "<GROUP_ID>", "name": "meme", "enabled": False}},
+    },
+    {
+        "op": "group.rules.get",
+        "group": "group",
+        "title": "Xem luật nhóm ({prefix}luat) & chữ kèm ảnh Welcome",
+        "description": "Đọc nội dung luật riêng của Box (Data-<uid>.json['groupRules'][groupId]), trạng thái bật lệnh luật, mẫu chữ kèm dưới ảnh Welcome và previewCaption đã thay biến.",
+        "params": {"author_id": "string?", "groupId": "string"},
+        "example": {"op": "group.rules.get", "id": 394, "d": {"groupId": "<GROUP_ID>"}},
+    },
+    {
+        "op": "group.rules.set",
+        "group": "group",
+        "title": "Cài đặt luật nhóm ({prefix}luat) & chữ kèm ảnh Welcome",
+        "description": "Lưu luật riêng và mẫu chữ gửi kèm dưới ảnh Welcome cho 1 Box, nhiều groupIds hoặc scopeAll (tự đồng bộ Turso). Biến hỗ trợ: {mention}, {name}, {group}, {prefix}, {count}, {rules}.",
+        "params": {"author_id": "string?", "groupId": "string?", "groupIds": "string[]?", "scopeAll": "bool?", "enabled": "bool?", "content": "string?", "welcomeCaptionEnabled": "bool?", "welcomeCaption": "string?", "clear": "bool?", "resetWelcome": "bool?"},
+        "example": {"op": "group.rules.set", "id": 395, "d": {"groupId": "<GROUP_ID>", "enabled": True, "content": "1. Không spam\n2. Tôn trọng mọi người", "welcomeCaptionEnabled": True, "welcomeCaption": "Chào mừng {mention} đến với box {group}! Hãy đọc luật ở đây nhé: {prefix}luat"}},
     },
     {
         "op": "stats.reset",
@@ -1043,6 +1059,7 @@ def build_api_docs(
                     {"title": "Đăng ký nhận tin nhắn realtime", "op": "sub", "d": {"channels": ["msg", "out", "event"]}, "note": "Nhận event msg (đến) và out (bot gửi) lọc theo tid === groupId."},
                     {"title": "Tải lịch sử chat Box & Gửi tin", "op": "group.messages.list", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "limit": 80}, "note": "Gửi tin bằng zalo.send ({author_id, threadId, threadType:'GROUP', text})."},
                     {"title": "Xem & Bật/Tắt lệnh riêng cho Box", "op": "group.commands.get", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>"}, "note": "Tắt 1 lệnh bằng group.commands.toggle ({author_id, groupId, name:'meme', enabled:false})."},
+                    {"title": "Cài luật {prefix}luat & chữ kèm ảnh Welcome", "op": "group.rules.set", "d": {"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "enabled": True, "content": "1. Không spam link bẩn\n2. Tôn trọng thành viên", "welcomeCaptionEnabled": True, "welcomeCaption": "Chào mừng {mention} đến với box {group}! Hãy đọc luật ở đây nhé: {prefix}luat"}, "note": "Khi có người mới vào (welcomeOn=true), bot tự gắn chữ này dưới ảnh Welcome Card kèm tag @mention."},
                 ],
             },
             {

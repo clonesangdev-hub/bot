@@ -1,9 +1,9 @@
-# zBot Unified WebSocket & HTTP API Docs (v2.2)
+# zBot Unified WebSocket & HTTP API Docs (v2.3)
 
 - **Production Base URL:** `https://botapiv1.onrender.com`
 - **Unified WebSocket URL:** `wss://botapiv1.onrender.com/ws`
 - **Live JSON Docs Endpoint:** `GET https://botapiv1.onrender.com/api/docs` (cần đăng nhập) hoặc WS op `api.docs`
-- **Tổng số WebSocket ops:** **94 ops** (khớp 100% với `app/ws/gateway.py`)
+- **Tổng số WebSocket ops:** **96 ops** (khớp 100% với `app/ws/gateway.py`)
 
 ## 1. Quy tắc hệ thống & Cách ly đa tài khoản
 
@@ -263,6 +263,9 @@ Mỗi acc Zalo có cấu hình, ADV, ảnh nền, rep_react, fping/stping và ca
 6. **Xem & Bật/Tắt lệnh riêng cho Box** — `group.commands.get`
    - Payload `d`: `{"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>"}`
    - Ghi chú: Tắt 1 lệnh bằng group.commands.toggle ({author_id, groupId, name:'meme', enabled:false}).
+7. **Cài luật {prefix}luat & chữ kèm ảnh Welcome** — `group.rules.set`
+   - Payload `d`: `{"author_id": "<ZALO_UID>", "groupId": "<GROUP_ID>", "enabled": true, "content": "1. Không spam link bẩn\n2. Tôn trọng thành viên", "welcomeCaptionEnabled": true, "welcomeCaption": "Chào mừng {mention} đến với box {group}! Hãy đọc luật ở đây nhé: {prefix}luat"}`
+   - Ghi chú: Khi có người mới vào (welcomeOn=true), bot tự gắn chữ này dưới ảnh Welcome Card kèm tag @mention.
 
 ### 4. 15 Anti, 9 Sự kiện & Multi-Box
 Toàn bộ 15 lá chắn Anti (13 list + antiBadWord + testMode) và 9 sự kiện nhóm (bao gồm chống thu hồi chat.undo) chỉ chạy trên Box đã bật lắng nghe (botOn=true).
@@ -346,7 +349,7 @@ Tìm người dùng theo tên không dấu, cấp quyền/miễn trừ Anti, c�
    - Payload `d`: `{}`
    - Ghi chú: Đẩy ngay dữ liệu lên Turso bằng system.turso.sync ({action:'push'}).
 
-## 7. Bảng tra cứu đầy đủ 94 WebSocket Ops
+## 7. Bảng tra cứu đầy đủ 96 WebSocket Ops
 
 ### `core` — Core, Auth, QR Login & Docs (13 ops)
 
@@ -396,7 +399,7 @@ Tìm người dùng theo tên không dấu, cấp quyền/miễn trừ Anti, c�
 | `bot.style.get` | Xem cấu hình style chữ bot | `{"author_id": "string?"}` | Trả titleFontSize, bodyFontSize, bold_all, gc_all, gcv_all, italic_all, mix_all. |
 | `bot.style.update` | Cập nhật style chữ bot | `{"titleFontSize": "int 8..24?", "bodyFontSize": "int 8..24?", "bold_all": "bool?", "gc_all": "bool?", "gcv_all": "bool?", "italic_all": "bool?", "mix_all": "bool?"}` | Đổi titleFontSize (8..24), bodyFontSize (8..24) và các cờ định dạng: bold_all (in đậm), gc_all (gạch chân), gcv_all (gạch chân + gạch ngang), italic_all (in nghiêng), mix_all (mix màu cầu vồng cả tiêu đề & nội dung). |
 
-### `group` — Quản lý Box, Chat trực tiếp, Lệnh riêng & 15 Anti / 9 Event (19 ops)
+### `group` — Quản lý Box, Chat trực tiếp, Lệnh riêng, Luật ({prefix}luat) & 15 Anti / 9 Event (21 ops)
 
 | Op | Tiêu đề | Tham số `d` | Mô tả |
 | --- | --- | --- | --- |
@@ -418,6 +421,8 @@ Tìm người dùng theo tên không dấu, cấp quyền/miễn trừ Anti, c�
 | `group.messages.list` | Lịch sử tin nhắn realtime trong Box | `{"author_id": "string?", "groupId": "string", "limit": "int? (default 80)"}` | Đọc tin nhắn đến/đi (in/out) của 1 box cụ thể từ JSON ring-buffer để hiển thị khung chat trực tiếp. |
 | `group.commands.get` | Danh sách lệnh bật/tắt riêng theo Box | `{"author_id": "string?", "groupId": "string", "q": "string?"}` | Trả trạng thái từng lệnh trong 1 box (kết hợp status toàn cục và groupCommandsOff[groupId]). |
 | `group.commands.toggle` | Bật/Tắt lệnh riêng cho 1 Box | `{"author_id": "string?", "groupId": "string", "name": "string?", "names": "string[]?", "all": "bool?", "enabled": "bool"}` | Cho phép bật/tắt 1 lệnh, danh sách names hoặc tất cả lệnh chỉ riêng trong box đã chọn. |
+| `group.rules.get` | Xem luật nhóm ({prefix}luat) & chữ kèm ảnh Welcome | `{"author_id": "string?", "groupId": "string"}` | Đọc nội dung luật riêng của Box (Data-<uid>.json['groupRules'][groupId]), trạng thái bật lệnh luật, mẫu chữ kèm dưới ảnh Welcome và previewCaption đã thay biến. |
+| `group.rules.set` | Cài đặt luật nhóm ({prefix}luat) & chữ kèm ảnh Welcome | `{"author_id": "string?", "groupId": "string?", "groupIds": "string[]?", "scopeAll": "bool?", "enabled": "bool?", "content": "string?", "welcomeCaptionEnabled": "bool?", "welcomeCaption": "string?", "clear": "bool?", "resetWelcome": "bool?"}` | Lưu luật riêng và mẫu chữ gửi kèm dưới ảnh Welcome cho 1 Box, nhiều groupIds hoặc scopeAll (tự đồng bộ Turso). Biến hỗ trợ: {mention}, {name}, {group}, {prefix}, {count}, {rules}. |
 | `stats.reset` | Xoá thống kê đếm tin nhắn | `{"author_id": "string?"}` | Reset chat_count của bot. |
 
 ### `moderation` — Mute, ACL Bypass, Ngưỡng kick & Vi phạm (8 ops)

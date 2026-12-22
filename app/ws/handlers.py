@@ -2472,6 +2472,16 @@ def handle_group_settings_copy(hub, d: dict) -> Dict[str, Any]:
         "events": src_ev,
         "anti": src_anti,
     })
+    gr_map = settings.get("groupRules") if isinstance(settings.get("groupRules"), dict) else {}
+    if src_gid in gr_map and isinstance(gr_map.get(src_gid), dict):
+        src_rule = dict(gr_map[src_gid])
+        def _mut_rules(s: dict) -> dict:
+            m = s.get("groupRules") if isinstance(s.get("groupRules"), dict) else {}
+            for tg in targets:
+                m[str(tg)] = dict(src_rule)
+            s["groupRules"] = m
+            return s
+        update_settings(uid, _mut_rules)
     res["fromGroupId"] = src_gid
     return res
 
@@ -3072,3 +3082,73 @@ def handle_group_commands_toggle(hub, d: dict) -> Dict[str, Any]:
         "offCount": len(off_list),
         "offList": off_list,
     }
+
+
+def handle_group_rules_get(hub, d: dict) -> Dict[str, Any]:
+    from src.command.groupBot.luat import get_group_rules, render_welcome_caption
+    entry, uid = _resolve_bot_entry_and_uid(hub, d)
+    gid = str(d.get("groupId") or "").strip()
+    if not gid:
+        raise ValueError("Thiếu groupId")
+    client = _resolve_client_for_uid(hub, uid, strict=True) if uid else None
+    prefix = (entry.get("prefix") if entry else None) or (getattr(client, "prefix", None) if client else None) or ","
+    cached_groups = load_json(_groups_cache_path(uid), []) if uid else []
+    meta = next(
+        (g for g in cached_groups if isinstance(g, dict) and str(g.get("id") or "") == gid),
+        {},
+    )
+    gname = str(meta.get("name") or f"Nhóm {gid[-6:]}")
+    total_member = int(meta.get("totalMember") or 0)
+    cfg = get_group_rules(uid, gid)
+    preview, _ = render_welcome_caption(
+        cfg["welcomeCaption"],
+        prefix=prefix,
+        member_uid="",
+        member_name="Thành viên mới",
+        group_name=gname,
+        member_count=total_member,
+        rules_text=cfg["content"],
+    )
+    return {
+        "author_id": uid,
+        "groupId": gid,
+        "groupName": gname,
+        "prefix": prefix,
+        **cfg,
+        "previewCaption": preview,
+    }
+
+
+def handle_group_rules_set(hub, d: dict) -> Dict[str, Any]:
+    from src.command.groupBot.luat import DEFAULT_WELCOME_CAPTION, _normalize_rules
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    target_ids = _resolve_target_group_ids(hub, uid, d)
+
+    def _mut(settings: dict) -> dict:
+        gr_map = settings.get("groupRules") if isinstance(settings.get("groupRules"), dict) else {}
+        for gid in target_ids:
+            cur = _normalize_rules(gr_map.get(gid))
+            if isinstance(d.get("enabled"), bool):
+                cur["enabled"] = d["enabled"]
+            if d.get("clear") is True:
+                cur["content"] = ""
+            elif isinstance(d.get("content"), str):
+                cur["content"] = d["content"][:4000]
+            if isinstance(d.get("welcomeCaptionEnabled"), bool):
+                cur["welcomeCaptionEnabled"] = d["welcomeCaptionEnabled"]
+            if d.get("resetWelcome") is True:
+                cur["welcomeCaption"] = DEFAULT_WELCOME_CAPTION
+            elif isinstance(d.get("welcomeCaption"), str):
+                wc = d["welcomeCaption"].strip()[:1000]
+                cur["welcomeCaption"] = wc or DEFAULT_WELCOME_CAPTION
+            gr_map[gid] = cur
+        settings["groupRules"] = gr_map
+        return settings
+
+    update_settings(uid, _mut)
+    out = handle_group_rules_get(hub, {"author_id": uid, "groupId": target_ids[0]})
+    out["updated_count"] = len(target_ids)
+    out["groupIds"] = target_ids
+    return out

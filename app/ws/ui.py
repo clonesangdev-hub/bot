@@ -439,8 +439,41 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
           <div id="evGrid" class="swGrid"></div>
         </div>
 
-        <!-- SUB-TAB: PER-BOX COMMANDS -->
+        <!-- SUB-TAB: PER-BOX COMMANDS & RULES -->
         <div id="sub-cmds" class="subPane">
+          <div id="boxRulesCard" class="pvCard">
+            <div class="pvHead">
+              <span>📜 Luật Nhóm (<span id="rulePfxLbl">,</span>luat) &amp; Chữ kèm ảnh Welcome</span>
+              <span class="row" style="text-transform:none;letter-spacing:0;color:var(--tx)">
+                <label class="row" style="font-size:11px"><span>Gửi chữ dưới ảnh Welcome</span><label class="sw"><input id="ruleWelOn" type="checkbox" checked><span></span></label></label>
+                <label class="row" style="font-size:11px"><span>Bật lệnh luật</span><label class="sw"><input id="ruleEnabled" type="checkbox" checked><span></span></label></label>
+              </span>
+            </div>
+            <textarea id="ruleContent" rows="3" placeholder="Nhập nội dung luật (nội quy) của box này...&#10;VD: 1. Không spam link bẩn&#10;2. Tôn trọng thành viên" style="width:100%"></textarea>
+            <div class="row">
+              <span class="mu" style="font-size:11.5px">Chữ kèm dưới ảnh Welcome:</span>
+              <div id="ruleVarChips" class="chips">
+                <button class="chip sm" data-rvar="{mention}">{mention}</button>
+                <button class="chip sm" data-rvar="{name}">{name}</button>
+                <button class="chip sm" data-rvar="{group}">{group}</button>
+                <button class="chip sm" data-rvar="{prefix}">{prefix}</button>
+                <button class="chip sm" data-rvar="{count}">{count}</button>
+                <button class="chip sm" data-rvar="{rules}">{rules}</button>
+              </div>
+            </div>
+            <input id="ruleWelCaption" value="Chào mừng {mention} đến với box {group}! Hãy đọc luật ở đây nhé: {prefix}luat" placeholder="Mẫu chữ dưới ảnh Welcome..." style="width:100%">
+            <div class="pvChat" style="padding:8px">
+              <div class="mu" style="font-size:11px">[Ảnh Welcome Card — Thành viên mới]</div>
+              <div id="ruleWelPreview" style="font-size:12px;color:var(--tx);white-space:pre-wrap"></div>
+            </div>
+            <div class="row">
+              <button id="btnRuleSave" class="sm p">Lưu Luật &amp; Welcome</button>
+              <button id="btnRuleDefault" class="sm">Mẫu mặc định</button>
+              <button id="btnRuleClear" class="sm d">Xoá luật</button>
+              <button id="btnRuleMulti" class="sm w">Áp cho Multi-Box</button>
+              <button id="btnRuleTestSend" class="sm g">Gửi thử vào Box</button>
+            </div>
+          </div>
           <div class="row" style="justify-content:space-between">
             <input id="boxCmdSearch" placeholder="Tìm lệnh bật/tắt riêng cho box này..." style="flex:1;min-width:180px">
             <button id="btnBoxCmdLoad" class="sm">Tải lại</button>
@@ -448,7 +481,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
             <button id="btnBoxCmdAllOff" class="sm d">Tắt hết</button>
           </div>
           <div class="mu" id="boxCmdStat">Đang tắt riêng box này: 0 lệnh</div>
-          <div id="boxCmdList" class="cmdList" style="max-height:360px"><div class="mu" style="padding:10px">Chọn box và bấm "Tải lại" để cấu hình lệnh riêng.</div></div>
+          <div id="boxCmdList" class="cmdList" style="max-height:300px"><div class="mu" style="padding:10px">Chọn box và bấm "Tải lại" để cấu hình lệnh riêng.</div></div>
         </div>
 
         <!-- SUB-TAB: MEMBERS -->
@@ -1145,8 +1178,51 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     });
   }
 
+  const DEFAULT_RULE_WEL = 'Chào mừng {mention} đến với box {group}! Hãy đọc luật ở đây nhé: {prefix}luat';
+
+  function renderRuleWelPreview() {
+    if (!$('ruleWelPreview')) return;
+    const aid = selBot();
+    const curB = botsCache.find(b => String(b.author_id || b.imei || '') === aid);
+    const pfx = (curB && curB.prefix) ? String(curB.prefix) : ',';
+    const gid = $('featGrpSel').value;
+    const curG = grpCache.find(g => String(g.id) === gid);
+    const gname = (curG && curG.name) ? String(curG.name) : 'nhóm';
+    const gcnt = (curG && curG.totalMember) ? String(curG.totalMember) : '10';
+    if ($('rulePfxLbl')) $('rulePfxLbl').textContent = pfx;
+    const welOn = !!($('ruleWelOn') && $('ruleWelOn').checked);
+    if (!welOn) {
+      $('ruleWelPreview').textContent = '(Đang tắt gửi chữ kèm dưới ảnh Welcome)';
+      return;
+    }
+    const tpl = (($('ruleWelCaption') && $('ruleWelCaption').value) || '').trim() || DEFAULT_RULE_WEL;
+    const rulesTxt = (($('ruleContent') && $('ruleContent').value) || '').trim();
+    const rendered = tpl
+      .replaceAll('{prefix}', pfx).replaceAll('{Prefix}', pfx)
+      .replaceAll('{mention}', '@Thành viên mới')
+      .replaceAll('{name}', 'Thành viên mới')
+      .replaceAll('{group}', gname)
+      .replaceAll('{count}', gcnt)
+      .replaceAll('{rules}', rulesTxt).replaceAll('{luat}', rulesTxt);
+    $('ruleWelPreview').textContent = rendered;
+  }
+
+  function loadBoxRules() {
+    const gid = $('featGrpSel').value; if (!gid) return;
+    req('group.rules.get', botArg({groupId: gid})).then(r => {
+      if (!r) return;
+      if ($('ruleEnabled')) $('ruleEnabled').checked = r.enabled !== false;
+      if ($('ruleWelOn')) $('ruleWelOn').checked = r.welcomeCaptionEnabled !== false;
+      if ($('ruleContent')) $('ruleContent').value = r.content || '';
+      if ($('ruleWelCaption')) $('ruleWelCaption').value = r.welcomeCaption || DEFAULT_RULE_WEL;
+      if ($('rulePfxLbl')) $('rulePfxLbl').textContent = r.prefix || ',';
+      renderRuleWelPreview();
+    });
+  }
+
   function loadBoxCmds() {
     const gid = $('featGrpSel').value; if (!gid) return;
+    loadBoxRules();
     req('group.commands.get', botArg({groupId: gid})).then(r => {
       if (!r) return;
       boxCmdCache = r.commands || [];
@@ -1674,6 +1750,64 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     sendBoxChat(b.dataset.quickTxt);
   });
   $('btnBoxCmdLoad').addEventListener('click', loadBoxCmds);
+  $('ruleWelOn').addEventListener('change', renderRuleWelPreview);
+  $('ruleEnabled').addEventListener('change', renderRuleWelPreview);
+  $('ruleWelCaption').addEventListener('input', renderRuleWelPreview);
+  $('ruleContent').addEventListener('input', renderRuleWelPreview);
+  $('ruleVarChips').addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-rvar]'); if (!b) return;
+    const inp = $('ruleWelCaption'), v = b.dataset.rvar || '';
+    const start = inp.selectionStart != null ? inp.selectionStart : inp.value.length;
+    const end = inp.selectionEnd != null ? inp.selectionEnd : inp.value.length;
+    inp.value = inp.value.slice(0, start) + v + inp.value.slice(end);
+    inp.focus();
+    try { inp.setSelectionRange(start + v.length, start + v.length); } catch (e) {}
+    renderRuleWelPreview();
+  });
+  $('btnRuleSave').addEventListener('click', () => {
+    const gid = $('featGrpSel').value; if (!gid) { alert('Hãy chọn 1 box bên trái!'); return; }
+    req('group.rules.set', botArg({
+      groupId: gid,
+      enabled: $('ruleEnabled').checked,
+      content: $('ruleContent').value,
+      welcomeCaptionEnabled: $('ruleWelOn').checked,
+      welcomeCaption: $('ruleWelCaption').value
+    })).then(r => { gOut('group.rules.set', r); renderRuleWelPreview(); });
+  });
+  $('btnRuleDefault').addEventListener('click', () => {
+    $('ruleWelCaption').value = DEFAULT_RULE_WEL;
+    $('ruleWelOn').checked = true;
+    renderRuleWelPreview();
+  });
+  $('btnRuleClear').addEventListener('click', () => {
+    const gid = $('featGrpSel').value; if (!gid) return;
+    if (!confirm('Xoá nội dung luật của box này?')) return;
+    req('group.rules.set', botArg({groupId: gid, clear: true})).then(r => {
+      $('ruleContent').value = '';
+      gOut('group.rules.clear', r);
+      renderRuleWelPreview();
+    });
+  });
+  $('btnRuleMulti').addEventListener('click', () => {
+    const targets = Array.from(multiSel);
+    if (!targets.length) { alert('Hãy mở Multi-Box và tích chọn các box cần áp dụng luật!'); return; }
+    req('group.rules.set', botArg({
+      groupIds: targets,
+      enabled: $('ruleEnabled').checked,
+      content: $('ruleContent').value,
+      welcomeCaptionEnabled: $('ruleWelOn').checked,
+      welcomeCaption: $('ruleWelCaption').value
+    })).then(r => gOut('group.rules.multi', r));
+  });
+  $('btnRuleTestSend').addEventListener('click', () => {
+    const gid = $('featGrpSel').value; if (!gid) return;
+    const aid = selBot();
+    const curB = botsCache.find(b => String(b.author_id || b.imei || '') === aid);
+    const pfx = (curB && curB.prefix) ? String(curB.prefix) : ',';
+    const body = ($('ruleContent').value || '').trim();
+    const txt = body ? `📜 LUẬT NHÓM (${pfx}luat)\n\n${body}` : `Nhóm chưa cài luật. Dùng ${pfx}luat set <nội dung>.`;
+    req('zalo.send', botArg({threadId: gid, threadType: 'GROUP', text: txt})).then(r => gOut('luat.test', r));
+  });
   $('boxCmdSearch').addEventListener('input', renderBoxCmdList);
   $('btnBoxCmdAllOn').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.commands.toggle', botArg({groupId: gid, all: true, enabled: true})).then(loadBoxCmds); });
   $('btnBoxCmdAllOff').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; if (confirm('Tắt tất cả lệnh trong box này?')) req('group.commands.toggle', botArg({groupId: gid, all: true, enabled: false})).then(loadBoxCmds); });

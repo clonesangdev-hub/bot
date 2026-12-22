@@ -179,6 +179,7 @@ API_GROUPS: Dict[str, tuple] = {
         "group.settings.copy", "group.badwords.update", "group.sync",
         "group.members.list", "group.members.sync", "group.chat.top",
         "group.messages.list", "group.commands.get", "group.commands.toggle",
+        "group.rules.get", "group.rules.set",
         "stats.reset",
     ),
     "moderation": (
@@ -947,6 +948,14 @@ class WSGateway:
         if op == "group.commands.toggle":
             res = await loop.run_in_executor(None, ws_handlers.handle_group_commands_toggle, self, d)
             ws_store.record(direction="ws", kind="group.cmd", thread_id=str(d.get("groupId") or ""), text=f"off={res.get('offCount')}")
+            return res
+
+        if op == "group.rules.get":
+            return await loop.run_in_executor(None, ws_handlers.handle_group_rules_get, self, d)
+
+        if op == "group.rules.set":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_rules_set, self, d)
+            ws_store.record(direction="ws", kind="group.rules", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"n={res.get('updated_count', 1)}")
             return res
 
         if op == "group.anti.toggle_all":
