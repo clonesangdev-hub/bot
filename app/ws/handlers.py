@@ -1258,18 +1258,33 @@ def handle_bot_manual_login(hub, d: dict) -> Dict[str, Any]:
         raise ValueError("Không đọc được cookie zpw_sek hợp lệ")
 
     prefix = str(d.get("prefix") or ",").strip()[:5] or ","
-    is_main = bool(d.get("is_main_bot", True))
+    aid_in = str(d["author_id"]).strip() if d.get("author_id") else None
     cfg = hub._load_login()
     items = cfg.setdefault("data", [])
 
-    if is_main:
-        for it in items:
-            if isinstance(it, dict) and it.get("is_main_bot"):
-                it["status"] = False
+    idx = next(
+        (
+            i for i, it in enumerate(items)
+            if isinstance(it, dict)
+            and ((aid_in and str(it.get("author_id") or "") == aid_in) or it.get("imei") == imei)
+        ),
+        None,
+    )
+    has_active_main = any(
+        isinstance(it, dict) and it.get("is_main_bot") and it.get("status") is True
+        for i, it in enumerate(items)
+        if i != idx
+    )
+    if "is_main_bot" in d:
+        is_main = bool(d.get("is_main_bot"))
+    elif idx is not None:
+        is_main = bool(items[idx].get("is_main_bot")) or (not has_active_main)
+    else:
+        is_main = not has_active_main
 
     entry = {
-        "username": d.get("username") or None,
-        "author_id": str(d["author_id"]).strip() if d.get("author_id") else None,
+        "username": d.get("username") or (items[idx].get("username") if idx is not None else None),
+        "author_id": aid_in or (items[idx].get("author_id") if idx is not None else None),
         "imei": imei,
         "prefix": prefix,
         "session_cookies": session_cookies,
@@ -1279,7 +1294,6 @@ def handle_bot_manual_login(hub, d: dict) -> Dict[str, Any]:
         "private_prefix": prefix,
         "group_prefix": prefix,
     }
-    idx = next((i for i, it in enumerate(items) if isinstance(it, dict) and it.get("imei") == imei), None)
     if idx is not None:
         items[idx] = entry
     else:

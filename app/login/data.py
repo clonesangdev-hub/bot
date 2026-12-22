@@ -1,6 +1,8 @@
 from .index import *
 
 _listen_threads: List[threading.Thread] = []
+_client_threads: Dict[str, threading.Thread] = {}
+_stopped_uids: set = set()
 _expired_login_detected: bool = False
 _manual_stopped: bool = False
 _active_lock = threading.Lock()
@@ -35,6 +37,29 @@ def has_expired_login() -> bool:
 
 def is_manually_stopped() -> bool:
     return _manual_stopped
+
+
+def is_uid_stopped(*keys: Optional[str]) -> bool:
+    with _active_lock:
+        if _manual_stopped:
+            return True
+        return any(str(k) in _stopped_uids for k in keys if k)
+
+
+def get_alive_uids() -> set:
+    alive = set()
+    with _active_lock:
+        for uid, t in list(_client_threads.items()):
+            c = _active_clients.get(uid)
+            if (t is not None and t.is_alive()) or (c is not None and getattr(c, "listening", False)):
+                alive.add(str(uid))
+        for uid, c in list(_active_clients.items()):
+            if c is not None and getattr(c, "listening", False):
+                alive.add(str(uid))
+                imei = str(getattr(c, "imei", "") or "")
+                if imei:
+                    alive.add(imei)
+    return alive
 
 
 def get_main_client():
@@ -85,11 +110,11 @@ def _safe_stop_client(client) -> None:
 
 def stop_bot_by_id(bot_id: Optional[str] = None) -> int:
     global mainclient, _manual_stopped
-    _manual_stopped = True
     stopped = 0
     targets = []
     with _active_lock:
         if bot_id is None:
+            _manual_stopped = True
             if mainclient is not None:
                 targets.append(mainclient)
                 mainclient = None
@@ -99,20 +124,37 @@ def stop_bot_by_id(bot_id: Optional[str] = None) -> int:
             _active_clients.clear()
             clientlist.clear()
             _listen_threads.clear()
+            _client_threads.clear()
+            _stopped_uids.clear()
         else:
             sid = str(bot_id)
-            if mainclient is not None and (sid == "main" or str(getattr(mainclient, "uid", "")) == sid or str(getattr(mainclient, "imei", "")) == sid):
-                targets.append(mainclient)
-                _active_clients.pop(str(getattr(mainclient, "uid", "")), None)
-                mainclient = None
-            if sid in _active_clients:
-                c = _active_clients.pop(sid)
-                if c not in targets:
-                    targets.append(c)
-            if sid in clientlist:
-                c = clientlist.pop(sid)
-                if c not in targets:
-                    targets.append(c)
+            _stopped_uids.add(sid)
+            # Match by uid, clientlist key, or imei without affecting other accounts.
+            matched_keys = []
+            for k, c in list(_active_clients.items()):
+                c_uid = str(getattr(c, "uid", "") or "")
+                c_imei = str(getattr(c, "imei", "") or "")
+                if k == sid or c_uid == sid or c_imei == sid or (sid == "main" and c is mainclient):
+                    matched_keys.append(k)
+                    if c not in targets:
+                        targets.append(c)
+                    if c_uid:
+                        _stopped_uids.add(c_uid)
+                    if c_imei:
+                        _stopped_uids.add(c_imei)
+            for k in matched_keys:
+                _active_clients.pop(k, None)
+                _client_threads.pop(k, None)
+            for k in list(clientlist.keys()):
+                c = clientlist.get(k)
+                if k == sid or (c in targets):
+                    if c not in targets and c is not None:
+                        targets.append(c)
+                    clientlist.pop(k, None)
+            if mainclient is not None and (sid == "main" or mainclient in targets or str(getattr(mainclient, "uid", "")) == sid or str(getattr(mainclient, "imei", "")) == sid):
+                if mainclient not in targets:
+                    targets.append(mainclient)
+                mainclient = next(iter(_active_clients.values()), None)
     for c in targets:
         _safe_stop_client(c)
         stopped += 1
@@ -154,24 +196,26 @@ def run_bot(
             return False, "Bot status=False"
 
         uid_str = str(getattr(client, "uid", "") or author_id or imei)
-        if is_main_bot:
-            old_main = None
-            with _active_lock:
-                if mainclient is not None and mainclient is not client:
-                    old_main = mainclient
-                mainclient = client
-                _active_clients[uid_str] = client
-            if old_main is not None:
-                _safe_stop_client(old_main)
-        else:
-            with _active_lock:
-                old_sub = clientlist.get(uid_str) or _active_clients.get(uid_str)
+        old_same = None
+        with _active_lock:
+            _stopped_uids.discard(uid_str)
+            if author_id:
+                _stopped_uids.discard(str(author_id))
+            if imei:
+                _stopped_uids.discard(str(imei))
+            # Only stop a previous client for THIS SAME account (multi-account safe).
+            old_same = _active_clients.get(uid_str) or clientlist.get(uid_str)
+            if old_same is None and author_id:
+                old_same = _active_clients.get(str(author_id)) or clientlist.get(str(author_id))
+            _active_clients[uid_str] = client
+            if not is_main_bot:
                 clientlist[uid_str] = client
                 if author_id:
                     clientlist[str(author_id)] = client
-                _active_clients[uid_str] = client
-            if old_sub is not None and old_sub is not client:
-                _safe_stop_client(old_sub)
+            if is_main_bot or mainclient is None or mainclient is old_same:
+                mainclient = client
+        if old_same is not None and old_same is not client:
+            _safe_stop_client(old_same)
 
         if hasattr(client, "bot") and hasattr(client, "uid"):
             save_username_to_config(client.bot, client.uid, imei)
@@ -185,7 +229,11 @@ def run_bot(
 
         _t = threading.Thread(target=listen_wrapper, name=f"zalo-ws-{uid_str[:8]}", daemon=True)
         with _active_lock:
+            _listen_threads[:] = [t for t in _listen_threads if t.is_alive()]
             _listen_threads.append(_t)
+            _client_threads[uid_str] = _t
+            if author_id:
+                _client_threads[str(author_id)] = _t
         _t.start()
         return True, f"Started {getattr(client, 'bot', username or uid_str)}"
     except Exception as e:
@@ -215,6 +263,11 @@ def start_bot_item(item: Dict) -> Tuple[bool, str]:
     username = item.get("username")
     author_id = item.get("author_id")
     status = item.get("status", True)
+    with _active_lock:
+        if author_id:
+            _stopped_uids.discard(str(author_id))
+        if imei:
+            _stopped_uids.discard(str(imei))
     if not imei or not isinstance(session_cookies, dict) or not session_cookies.get("zpw_sek"):
         return False, "Thiếu IMEI hoặc zpw_sek"
     return run_bot(
@@ -228,7 +281,8 @@ def start_threads(data: List[Dict]) -> None:
     _expired_login_detected = False
     _manual_stopped = False
     with _active_lock:
-        _listen_threads.clear()
+        _listen_threads[:] = [t for t in _listen_threads if t.is_alive()]
+        _stopped_uids.clear()
     threads = []
     for item in data:
         imei = item.get("imei", "")

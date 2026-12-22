@@ -48,7 +48,7 @@ class ZaloAPI(*ApisMethod):
         self._ping_failures = 0
         self._last_ws_open = 0.0
         self.ping_interval = None
-        self.bools = ThreadPoolExecutor(max_workers=max(2, int(os.environ.get("BOT_MSG_WORKERS", "4" if _LOW_MEM else "12"))))
+        self.bools = ThreadPoolExecutor(max_workers=max(2, int(os.environ.get("BOT_MSG_WORKERS", "3" if _LOW_MEM else "12"))))
         if auto_login:
             if (
                 not session_cookies

@@ -84,22 +84,6 @@ def _save_qr_account(result: dict) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("data"), list):
         data = {"data": []}
 
-    for it in data["data"]:
-        if isinstance(it, dict) and it.get("is_main_bot"):
-            it["status"] = False
-
-    entry = {
-        "username": display_name,
-        "author_id": uid,
-        "imei": imei,
-        "prefix": prefix,
-        "session_cookies": session_cookies,
-        "is_main_bot": True,
-        "status": True,
-        "het_han": None,
-        "private_prefix": prefix,
-        "group_prefix": prefix,
-    }
     existing_idx = next(
         (
             i for i, it in enumerate(data["data"])
@@ -108,6 +92,31 @@ def _save_qr_account(result: dict) -> dict:
         ),
         None,
     )
+    has_active_main = any(
+        isinstance(it, dict) and it.get("is_main_bot") and it.get("status") is True
+        for i, it in enumerate(data["data"])
+        if i != existing_idx
+    )
+    if existing_idx is not None:
+        prev = data["data"][existing_idx]
+        keep_main = bool(prev.get("is_main_bot")) or (not has_active_main)
+        keep_prefix = prev.get("prefix") or prefix
+    else:
+        keep_main = not has_active_main
+        keep_prefix = prefix
+
+    entry = {
+        "username": display_name,
+        "author_id": uid,
+        "imei": imei,
+        "prefix": keep_prefix,
+        "session_cookies": session_cookies,
+        "is_main_bot": keep_main,
+        "status": True,
+        "het_han": None,
+        "private_prefix": keep_prefix,
+        "group_prefix": keep_prefix,
+    }
     if existing_idx is not None:
         data["data"][existing_idx] = entry
     else:

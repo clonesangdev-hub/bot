@@ -39,19 +39,42 @@ th{color:var(--mu);font-weight:600}
 .t-in{color:#38bdf8}.t-out{color:#34d399}.t-ev{color:#fbbf24}.t-ws{color:#c084fc}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}.mu{color:var(--mu)}
 pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;max-height:140px;overflow:auto;font:11px ui-monospace,monospace;white-space:pre-wrap;word-break:break-all}
+.gate{position:fixed;inset:0;background:radial-gradient(circle at top,#111d33,#090d16 65%);display:flex;align-items:center;justify-content:center;padding:16px;z-index:99}
+.gateCard{width:100%;max-width:360px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:12px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.gateCard h2{font-size:18px;color:var(--tx);display:flex;align-items:center;gap:8px}
+.gateCard label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--mu)}
+.gateCard input{padding:9px 10px;font-size:13px;font-family:inherit}
+.gateErr{color:#fca5a5;font-size:12px;min-height:16px}
 </style>
 </head>
 <body>
-<div class="wrap">
+<div id="loginGate" class="gate">
+  <form id="loginForm" class="gateCard" onsubmit="return doLogin(event)">
+    <h2><span class="dot on"></span>zBot Control Panel</h2>
+    <div class="mu" style="font-size:12px">Chỉ hỗ trợ đăng nhập quản trị (không có đăng ký).</div>
+    <label>Email
+      <input id="loginEmail" type="email" autocomplete="username" placeholder="email@example.com" required>
+    </label>
+    <label>Mật khẩu
+      <input id="loginPass" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required>
+    </label>
+    <div id="loginErr" class="gateErr"></div>
+    <button id="loginBtn" type="submit" class="p" style="padding:9px 12px;font-size:13px">Đăng nhập</button>
+  </form>
+</div>
+<div id="appWrap" class="wrap" style="display:none">
   <div class="bar">
     <div class="brand"><span id="dot" class="dot"></span>zBot WS Gateway <span id="conn" class="mu">Connecting...</span></div>
     <div class="pills">
+      <select id="activeBot" title="Chọn tài khoản Zalo thao tác" onchange="onSelectBot()" style="padding:3px 8px;border-radius:999px;font-size:12px"><option value="">Tài khoản mặc định</option></select>
       <span class="pill">RAM <b id="ram">-</b> MB</span>
       <span class="pill">Up <b id="up">-</b></span>
       <span class="pill">WS <b id="wsc">-</b></span>
       <span class="pill">Bots <b id="botsN">-</b></span>
       <span class="pill">JSON <b id="jsz">-</b> KB (<b id="jcnt">-</b>)</span>
       <span class="pill">KA <b id="ka">-</b></span>
+      <span class="pill" id="userPill" style="display:none"><b id="userEmail"></b></span>
+      <button class="d" style="padding:3px 9px;border-radius:999px" onclick="doLogout()">Đăng xuất Web</button>
     </div>
   </div>
 
@@ -64,9 +87,9 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
         <div id="qmsg" class="mu">Không cần cookie sẵn</div>
       </div>
       <div class="row" style="justify-content:center">
-        <button class="p" onclick="req('qr.start',{force:true})">Tạo QR mới</button>
+        <button class="p" onclick="req('qr.start',{force:true})">+ Thêm / Quét QR Zalo</button>
         <button onclick="req('qr.cancel')">Huỷ QR</button>
-        <button class="d" onclick="logoutAll()">Đăng xuất</button>
+        <button class="d" onclick="logoutAll()">Đăng xuất Zalo</button>
         <button onclick="exportSession()">Backup</button>
       </div>
     </div>
@@ -153,7 +176,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
         </select>
         <button class="p" onclick="applyRole()">Áp dụng</button>
       </div>
-      <button onclick="req('bot.dashboard').then(r=>out('bot.dashboard',r))">Xem Dashboard JSON</button>
+      <button onclick="req('bot.dashboard',botArg()).then(r=>out('bot.dashboard',r))">Xem Dashboard JSON</button>
     </div>
 
     <div class="card">
@@ -190,7 +213,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
 
 <script>
 (function(){
-  let ws, seq=0, retry=1000, pend={}, liveOn=false;
+  let ws, seq=0, retry=1000, retryTimer=null, pend={}, liveOn=false, loggedIn=false, lastBots=[];
   const qs = new URLSearchParams(location.search);
   let tok = qs.get('token') || sessionStorage.getItem('ws_tok') || '';
   if(qs.get('token')) sessionStorage.setItem('ws_tok', tok);
@@ -198,6 +221,79 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
   const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const fmtUp = s => {s=Math.floor(s||0);const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),x=s%60;return h?`${h}h${m}m`:m?`${m}m${x}s`:`${x}s`;};
   const fmtT = t => new Date((t||Date.now()/1000)*1000).toLocaleTimeString('vi-VN',{hour12:false});
+  const selBot = () => ($('activeBot') && $('activeBot').value) || '';
+  window.botArg = extra => {
+    const o = Object.assign({}, extra||{});
+    const aid = selBot();
+    if(aid){ o.author_id = aid; o.bot_id = aid; }
+    return o;
+  };
+  function authHeaders(extra){
+    const h = Object.assign({}, extra||{});
+    if(tok) h['Authorization'] = 'Bearer ' + tok;
+    return h;
+  }
+  function showGate(msg){
+    loggedIn = false;
+    if(retryTimer){ clearTimeout(retryTimer); retryTimer=null; }
+    if(ws){ try{ws.onclose=null; ws.close();}catch(e){} ws=null; }
+    $('dot').classList.remove('on'); $('conn').textContent='Locked';
+    $('appWrap').style.display='none';
+    $('loginGate').style.display='flex';
+    $('loginErr').textContent = msg||'';
+    $('userPill').style.display='none';
+  }
+  function enterApp(email){
+    loggedIn = true;
+    $('loginGate').style.display='none';
+    $('appWrap').style.display='grid';
+    $('loginErr').textContent='';
+    if(email){ $('userEmail').textContent=email; $('userPill').style.display='inline-flex'; }
+    if(!ws || ws.readyState>1) connect();
+  }
+  window.doLogin = function(ev){
+    if(ev) ev.preventDefault();
+    const email = $('loginEmail').value.trim();
+    const password = $('loginPass').value;
+    $('loginErr').textContent='';
+    $('loginBtn').disabled=true;
+    fetch('/api/auth/login',{
+      method:'POST',
+      credentials:'include',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({email,password})
+    }).then(r=>r.json().then(j=>({ok:r.ok,status:r.status,j}))).then(({ok,j})=>{
+      $('loginBtn').disabled=false;
+      if(!ok || !j.ok){
+        $('loginErr').textContent = (j && j.e) || 'Đăng nhập thất bại';
+        return;
+      }
+      if(j.token){ tok = j.token; sessionStorage.setItem('ws_tok', tok); }
+      $('loginPass').value='';
+      enterApp(j.email||email);
+    }).catch(()=>{
+      $('loginBtn').disabled=false;
+      $('loginErr').textContent='Lỗi kết nối máy chủ';
+    });
+    return false;
+  };
+  window.doLogout = function(){
+    fetch('/api/auth/logout',{
+      method:'POST',
+      credentials:'include',
+      headers:authHeaders({'Content-Type':'application/json'}),
+      body:JSON.stringify({token:tok})
+    }).catch(()=>{}).finally(()=>{
+      tok=''; sessionStorage.removeItem('ws_tok');
+      showGate('');
+    });
+  };
+  window.onSelectBot = () => {
+    if(loggedIn){
+      loadIconCfg();
+      loadAdv();
+    }
+  };
 
   function setQr(q){
     if(!q) return;
@@ -208,6 +304,9 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
     } else {
       $('qrimg').style.display='none'; $('qrph').style.display='flex';
       $('qrph').textContent = q.status==='confirmed' ? 'Đăng nhập thành công!' : (q.msg||'Chưa có QR');
+    }
+    if(q.status==='confirmed' && loggedIn){
+      setTimeout(()=>{ req('bot.list'); req('status'); }, 600);
     }
   }
 
@@ -224,10 +323,29 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
     if(s.keepalive) $('ka').textContent = s.keepalive.enabled ? `ON(${s.keepalive.count}/${s.keepalive.skipped||0})` : 'OFF';
   }
 
+  function renderBotSelector(list){
+    const sel = $('activeBot');
+    if(!sel) return;
+    const prev = sel.value;
+    if(!list || !list.length){
+      sel.innerHTML = '<option value="">Chưa có tài khoản Zalo</option>';
+      return;
+    }
+    sel.innerHTML = list.map(b=>{
+      const id = esc(b.author_id||b.imei||'');
+      const st = b._live ? '●' : (b.status ? '◐' : '○');
+      const lbl = `${st} ${b.username||'(chưa rõ)'}${b.is_main_bot?' ★':''} (${id})`;
+      return `<option value="${id}">${esc(lbl)}</option>`;
+    }).join('');
+    if(prev && Array.from(sel.options).some(o=>o.value===prev)) sel.value = prev;
+  }
+
   function renderBots(list){
+    lastBots = Array.isArray(list) ? list : [];
+    renderBotSelector(lastBots);
     const tb = $('botRows');
-    if(!list || !list.length){tb.innerHTML='<tr><td colspan="5" class="mu">Chưa có bot nào — hãy quét QR</td></tr>';return;}
-    tb.innerHTML = list.map(b=>{
+    if(!lastBots.length){tb.innerHTML='<tr><td colspan="5" class="mu">Chưa có bot nào — hãy quét QR</td></tr>';return;}
+    tb.innerHTML = lastBots.map(b=>{
       const id = esc(b.author_id||b.imei||'');
       const live = b._live ? '<span class="ok">LIVE</span>' : (b.status ? '<span class="warn">WAIT</span>' : '<span class="mu">OFF</span>');
       return `<tr>
@@ -272,23 +390,23 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
   };
   window.botOp = (op,id) => req(op,{author_id:id}).then(()=>setTimeout(()=>{req('bot.list');req('status');},400));
   window.editPrefix = (id,cur) => {const p=prompt('Prefix mới:',cur); if(p!==null) req('bot.update',{author_id:id,prefix:p}).then(()=>req('bot.list'));};
-  window.logoutAll = () => {if(confirm('Đăng xuất & xoá cookie để quét QR mới?')) req('bot.logout',{start_qr:true}).then(()=>{req('bot.list');req('status');});};
+  window.logoutAll = () => {if(confirm('Đăng xuất tất cả tài khoản Zalo & xoá cookie?')) req('bot.logout',{start_qr:true}).then(()=>{req('bot.list');req('status');});};
   window.exportSession = () => req('session.export').then(r=>{if(r&&r.b64){$('apiOut').textContent='SESSION_JSON_B64=\n'+r.b64; try{navigator.clipboard.writeText(r.b64);}catch(e){}}});
   window.loadStore = () => req('data.list',{limit:60}).then(r=>{const f=$('feed');f.innerHTML='';(r&&r.items||[]).reverse().forEach(pushFeed);});
   window.clearStore = () => {if(confirm('Xoá toàn bộ JSON store?')) req('data.clear').then(()=>{$('feed').innerHTML='<div class="mu">Đã xoá</div>';req('status');});};
   window.out = (k,r) => {$('apiOut').textContent = k + ':\n' + JSON.stringify(r,null,2);};
-  window.loadAdv = () => req('adv.get').then(r=>{if(!r)return; $('advOn').checked=!!r.on; $('advInt').value=r.interval_min||60; $('advText').value=r.content||''; out('adv.get',r);});
-  window.saveAdv = () => req('adv.update',{on:$('advOn').checked,interval_min:parseInt($('advInt').value||'60',10),content:$('advText').value,compact:true}).then(r=>out('adv.update',r&&r.adv||r));
+  window.loadAdv = () => req('adv.get',botArg()).then(r=>{if(!r)return; $('advOn').checked=!!r.on; $('advInt').value=r.interval_min||60; $('advText').value=r.content||''; out('adv.get',r);});
+  window.saveAdv = () => req('adv.update',botArg({on:$('advOn').checked,interval_min:parseInt($('advInt').value||'60',10),content:$('advText').value,compact:true})).then(r=>out('adv.update',r&&r.adv||r));
   window.renderAdvGroups = r => {
     if(!r) return;
     $('advGrpSt').textContent = `ADV (${r.mode}): ${r.allowedCount}/${r.total} nhóm`;
     const box = $('advGrpBox'); box.style.display='flex';
     box.innerHTML = (r.groups||[]).map(g=>`<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${g.allowed?'checked':''} onchange="advGrpToggle('${esc(g.id)}',this.checked)"><span>${esc(g.name)} <span class="mu">(${g.totalMember})</span></span></label>`).join('') || '<div class="mu">Chưa có nhóm</div>';
   };
-  window.loadAdvGroups = () => req('adv.groups.list').then(renderAdvGroups);
-  window.advGrpToggle = (id,allowed) => req('adv.groups.update',{groupId:id,allowed}).then(renderAdvGroups);
-  window.advGrpAll = sel => req('adv.groups.update', sel ? {selectAll:true} : {clearAll:true}).then(renderAdvGroups);
-  window.loadBg = () => req('bg.get').then(r=>{if(!r)return; $('bgSt').textContent=r.bg_mode||'default'; if(r.has_custom_bg){$('bgPrev').src='/bg/preview?t='+Date.now();$('bgPrev').style.display='block';}else{$('bgPrev').style.display='none';} out('bg.get',r);});
+  window.loadAdvGroups = () => req('adv.groups.list',botArg()).then(renderAdvGroups);
+  window.advGrpToggle = (id,allowed) => req('adv.groups.update',botArg({groupId:id,allowed})).then(renderAdvGroups);
+  window.advGrpAll = sel => req('adv.groups.update',botArg(sel ? {selectAll:true} : {clearAll:true})).then(renderAdvGroups);
+  window.loadBg = () => req('bg.get').then(r=>{if(!r)return; $('bgSt').textContent=r.bg_mode||'default'; if(r.has_custom_bg){$('bgPrev').src='/bg/preview?t='+Date.now()+(tok?'&token='+encodeURIComponent(tok):'');$('bgPrev').style.display='block';}else{$('bgPrev').style.display='none';} out('bg.get',r);});
   window.uploadBg = () => {
     const f=$('bgFile').files[0]; if(!f){out('bg.set',{error:'Chọn file ảnh trước'});return;}
     const rd=new FileReader();
@@ -296,7 +414,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
     rd.readAsDataURL(f);
   };
   window.resetBg = () => req('bg.reset').then(r=>{out('bg.reset',r);loadBg();});
-  window.applyRole = () => req('user.role.action',{uid:$('roleUid').value.trim(),action:$('roleAct').value}).then(r=>out('user.role.action',r&&r.globalSettings||r));
+  window.applyRole = () => req('user.role.action',botArg({uid:$('roleUid').value.trim(),action:$('roleAct').value})).then(r=>out('user.role.action',r&&r.globalSettings||r));
   let apiEnabled=true;
   window.renderApiCfg = r => {
     if(!r) return;
@@ -309,13 +427,13 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
   window.loadApiCfg = () => req('api.config.get').then(renderApiCfg);
   window.toggleApiMaster = () => req('api.config.update',{enabled:!apiEnabled}).then(renderApiCfg);
   window.toggleApiGrp = (g,on) => req('api.config.update',{group:g,on}).then(renderApiCfg);
-  window.loadIconCfg = () => req('icon.settings.get').then(r=>{if(!r)return; $('cmdReactOn').checked=!!r.cmdAutoReact; $('cmdReactIcon').value=r.cmdReactIcon||'/-thanks';});
-  window.saveIconCfg = () => req('icon.settings.update',{cmdAutoReact:$('cmdReactOn').checked,cmdReactIcon:$('cmdReactIcon').value}).then(r=>out('icon.settings.update',r));
-  window.sendIcon = () => req('zalo.react',{threadId:$('rTid').value.trim(),msgId:$('rMid').value.trim(),cliMsgId:$('rCid').value.trim(),icon:$('rIcon').value.trim()||'/-heart'}).then(r=>out('zalo.react',r));
-  window.sendZalo = () => req('zalo.send',{threadId:$('tid').value.trim(),threadType:$('ttype').value,text:$('msg').value}).then(r=>{$('apiOut').textContent=JSON.stringify(r,null,2);});
+  window.loadIconCfg = () => req('icon.settings.get',botArg()).then(r=>{if(!r)return; $('cmdReactOn').checked=!!r.cmdAutoReact; $('cmdReactIcon').value=r.cmdReactIcon||'/-thanks';});
+  window.saveIconCfg = () => req('icon.settings.update',botArg({cmdAutoReact:$('cmdReactOn').checked,cmdReactIcon:$('cmdReactIcon').value})).then(r=>out('icon.settings.update',r));
+  window.sendIcon = () => req('zalo.react',botArg({threadId:$('rTid').value.trim(),msgId:$('rMid').value.trim(),cliMsgId:$('rCid').value.trim(),icon:$('rIcon').value.trim()||'/-heart'})).then(r=>out('zalo.react',r));
+  window.sendZalo = () => req('zalo.send',botArg({threadId:$('tid').value.trim(),threadType:$('ttype').value,text:$('msg').value})).then(r=>{$('apiOut').textContent=JSON.stringify(r,null,2);});
   window.callZalo = () => {
     let kw={}; try{kw=$('kwargs').value.trim()?JSON.parse($('kwargs').value):{};}catch(e){$('apiOut').textContent='JSON kwargs lỗi';return;}
-    req('zalo.call',{method:$('method').value.trim(),kwargs:kw}).then(r=>{$('apiOut').textContent=JSON.stringify(r,null,2);});
+    req('zalo.call',botArg({method:$('method').value.trim(),kwargs:kw})).then(r=>{$('apiOut').textContent=JSON.stringify(r,null,2);});
   };
 
   window.toggleLive = () => {
@@ -325,6 +443,8 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
     req(liveOn ? 'sub' : 'unsub', {channels:['msg','out','event']});
   };
   function connect(){
+    if(!loggedIn) return;
+    if(retryTimer){ clearTimeout(retryTimer); retryTimer=null; }
     const proto = location.protocol==='https:'?'wss':'ws';
     const url = `${proto}://${location.host}/ws` + (tok?`?token=${encodeURIComponent(tok)}`:'');
     ws = new WebSocket(url);
@@ -350,16 +470,23 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
       else if(m.ev==='status') setStatus(m.d);
       else if(m.ev==='msg'||m.ev==='out'||m.ev==='event') pushFeed(m.d);
       else if(m.ev==='auth_required'){
-        tok = prompt('Nhập WS_TOKEN:')||'';
-        if(tok){sessionStorage.setItem('ws_tok',tok); req('auth',{token:tok});}
+        tok=''; sessionStorage.removeItem('ws_tok');
+        showGate('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
       }
     };
     ws.onclose = () => {
+      if(!loggedIn) return;
       $('dot').classList.remove('on'); $('conn').textContent='Reconnecting...';
-      setTimeout(connect, retry); retry = Math.min(15000, retry*1.7);
+      retryTimer = setTimeout(connect, retry); retry = Math.min(15000, retry*1.7);
     };
   }
-  connect();
+  fetch('/api/auth/me',{credentials:'include',headers:authHeaders()})
+    .then(r=>r.json())
+    .then(j=>{
+      if(j && j.authenticated) enterApp(j.email||'');
+      else showGate('');
+    })
+    .catch(()=>showGate(''));
 })();
 </script>
 </body>

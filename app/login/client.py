@@ -117,21 +117,39 @@ def main():
                 last_sup_check = now
                 try:
                     if (
-                        not has_alive_listeners()
-                        and not has_expired_login()
+                        not has_expired_login()
                         and not is_manually_stopped()
                         and not qr_manager.is_running()
                     ):
                         _, valid_now = _load_valid_items()
-                        if valid_now:
-                            logger.warning("[supervisor] Phát hiện listener đã dừng — tự động kết nối lại sau 15s...")
+                        alive_uids = get_alive_uids()
+                        missing = [
+                            it for it in valid_now
+                            if str(it.get("author_id") or "") not in alive_uids
+                            and str(it.get("imei") or "") not in alive_uids
+                            and not is_uid_stopped(it.get("author_id"), it.get("imei"))
+                        ]
+                        if missing:
+                            logger.warning(f"[supervisor] Phát hiện {len(missing)} tài khoản đã dừng — tự động kết nối lại sau 15s...")
                             for _ in range(15):
                                 if shutdown_event.is_set() or is_manually_stopped():
                                     break
                                 time.sleep(1)
-                            if not shutdown_event.is_set() and not is_manually_stopped() and not has_alive_listeners():
-                                start_threads(valid_now)
-                                ws_hub.publish("status", ws_hub.build_status(), force=True)
+                            if not shutdown_event.is_set() and not is_manually_stopped():
+                                alive_after = get_alive_uids()
+                                restarted = 0
+                                for it in missing:
+                                    aid = str(it.get("author_id") or "")
+                                    imei = str(it.get("imei") or "")
+                                    if aid in alive_after or imei in alive_after or is_uid_stopped(aid, imei):
+                                        continue
+                                    ok, msg = start_bot_item(it)
+                                    if ok:
+                                        restarted += 1
+                                    else:
+                                        logger.warning(f"[supervisor] Restart {aid or imei[:8]} lỗi: {msg}")
+                                if restarted:
+                                    ws_hub.publish("status", ws_hub.build_status(), force=True)
                 except Exception as sup_err:
                     logger.warning(f"[supervisor] lỗi: {sup_err}")
     except KeyboardInterrupt:

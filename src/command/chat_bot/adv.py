@@ -10,7 +10,7 @@ DISABLE_PATH = 'data/config/adv_disable.json'
 ALLOW_PATH   = 'data/config/adv_allow.json'
 CARD_PATH    = 'data/config/adv_card.json'
 json_lock = threading.Lock()
-_STATUS_DEFAULT = {'on': False, 'text_enabled': True, 'interval_min': 60, 'last_adv_time': 0}
+_STATUS_DEFAULT = {'on': False, 'text_enabled': False, 'interval_min': 60, 'last_adv_time': 0}
 _CARD_DEFAULT   = {'enabled': False, 'user_id': None, 'phone': None, 'message': None}
 _DAY_MAP = {
     'Monday': 'Thứ Hai', 'Tuesday': 'Thứ Ba', 'Wednesday': 'Thứ Tư',
@@ -110,8 +110,8 @@ def adv_broadcast(this):
     status      = _load(STATUS_PATH, _STATUS_DEFAULT)
     adv_disable = _load(DISABLE_PATH, [])
     card_config = _load(CARD_PATH, _CARD_DEFAULT)
-    text_on  = status.get('text_enabled', True) and bool(config.get('content'))
-    card_on  = card_config.get('enabled') and card_config.get('user_id') and card_config.get('phone')
+    text_on  = bool(status.get('text_enabled', False)) and bool((config.get('content') or '').strip())
+    card_on  = bool(card_config.get('enabled')) and bool(card_config.get('user_id')) and bool(card_config.get('phone'))
     if not status.get('on', False) or not (text_on or card_on):
         return
     try:
@@ -163,10 +163,10 @@ def adv_scheduler(this):
                 else:
                     time.sleep(interval - elapsed)
             else:
-                time.sleep(10)
+                time.sleep(30)
         except Exception as e:
             logger.error(f"[ADV] Scheduler lỗi: {e}")
-            time.sleep(10)
+            time.sleep(30)
 def _on_load(self):
     if getattr(self, "_advSchedulerStarted", False):
         return

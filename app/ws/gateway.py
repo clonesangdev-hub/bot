@@ -13,6 +13,7 @@ from aiohttp import WSMsgType, web
 
 from .store import ws_store
 from .ui import INDEX_HTML
+from . import auth as ws_auth
 from . import handlers as ws_handlers
 
 _INDEX_ETAG = f'"{hashlib.md5(INDEX_HTML.encode("utf-8")).hexdigest()[:12]}"'
@@ -27,12 +28,15 @@ def _cors_headers(request: web.Request) -> Dict[str, str]:
     else:
         allowed_set = {x.strip() for x in allowed.split(",") if x.strip()}
         allow_val = origin if origin in allowed_set else next(iter(allowed_set), "*")
-    return {
+    hdrs = {
         "Access-Control-Allow-Origin": allow_val,
         "Access-Control-Allow-Methods": "GET, POST, HEAD, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-WS-Token, If-None-Match",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-WS-Token, X-Session-Token, If-None-Match",
         "Vary": "Origin",
     }
+    if origin:
+        hdrs["Access-Control-Allow-Credentials"] = "true"
+    return hdrs
 
 
 def _dumps(obj: Any) -> str:
@@ -107,7 +111,7 @@ API_GROUPS: Dict[str, tuple] = {
 }
 
 _CORE_OPS: Set[str] = {
-    "ping", "auth", "sub", "unsub", "status", "system.status",
+    "ping", "auth", "auth.login", "sub", "unsub", "status", "system.status",
     "qr.start", "qr.status", "qr.cancel",
     "api.config.get", "api.config.update",
 }
@@ -353,23 +357,137 @@ class WSGateway:
     async def _handle_options(self, request: web.Request) -> web.Response:
         return web.Response(status=204, headers=_cors_headers(request))
 
-    async def _handle_ws_connect(self, request: web.Request) -> web.Response:
-        """Ultra-lightweight 1-shot POST handshake returning the WebSocket URL."""
+    def _build_ws_url(self, request: web.Request, token: str = "") -> str:
+        from urllib.parse import quote
+        proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",", 1)[0].strip().lower()
+        host = (request.headers.get("X-Forwarded-Host") or request.host or f"127.0.0.1:{self._port}").split(",", 1)[0].strip()
+        ws_scheme = "wss" if proto == "https" else "ws"
+        qs = f"?token={quote(token, safe='')}" if token else ""
+        return f"{ws_scheme}://{host}/ws{qs}"
+
+    async def _handle_auth_login(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
         headers = {**_cors_headers(request), "Cache-Control": "no-store"}
-        body_token = ""
+        ip = ws_auth.get_client_ip(request)
+        if ws_auth.is_rate_limited(ip):
+            return web.Response(
+                status=429,
+                text=_dumps({"ok": False, "e": "Quá nhiều lần đăng nhập sai. Thử lại sau 5 phút."}),
+                content_type="application/json",
+                headers=headers,
+            )
+        body: Dict[str, Any] = {}
         if request.can_read_body:
             try:
                 raw_json = await request.json()
                 if isinstance(raw_json, dict):
-                    body_token = str(raw_json.get("token") or "").strip()
+                    body = raw_json
             except Exception:
                 pass
-        auth_hdr = request.headers.get("Authorization", "")
-        hdr_token = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
-        provided = (body_token or hdr_token or request.headers.get("X-WS-Token", "") or "").strip()
+        email = str(body.get("email") or body.get("username") or "").strip()
+        password = str(body.get("password") or "")
+        if not ws_auth.verify_credentials(email, password):
+            ws_auth.record_login_fail(ip)
+            return web.Response(
+                status=401,
+                text=_dumps({"ok": False, "e": "Sai tài khoản hoặc mật khẩu"}),
+                content_type="application/json",
+                headers=headers,
+            )
+        ws_auth.clear_login_fails(ip)
+        admin_email = ws_auth.get_admin_email()
+        token = ws_auth.create_session_token(admin_email)
+        ws_url = self._build_ws_url(request, token=token)
+        resp = web.Response(
+            status=200,
+            text=_dumps({
+                "ok": True,
+                "email": admin_email,
+                "token": token,
+                "expires_in": ws_auth.SESSION_TTL_SECONDS,
+                "ws_url": ws_url,
+            }),
+            content_type="application/json",
+            headers=headers,
+        )
+        ws_auth.set_session_cookie(resp, token, request)
+        return resp
 
-        if self._ws_token and provided != self._ws_token:
+    async def _handle_auth_logout(self, request: web.Request) -> web.Response:
+        self._last_inbound_ts = time.time()
+        headers = {**_cors_headers(request), "Cache-Control": "no-store"}
+        body = None
+        if request.can_read_body:
+            try:
+                raw_json = await request.json()
+                if isinstance(raw_json, dict):
+                    body = raw_json
+            except Exception:
+                pass
+        tok = ws_auth.extract_token(request, body=body)
+        if tok:
+            ws_auth.revoke_token(tok)
+        resp = web.Response(
+            status=200,
+            text=_dumps({"ok": True}),
+            content_type="application/json",
+            headers=headers,
+        )
+        ws_auth.clear_session_cookie(resp, request)
+        return resp
+
+    async def _handle_auth_me(self, request: web.Request) -> web.Response:
+        self._last_inbound_ts = time.time()
+        headers = {**_cors_headers(request), "Cache-Control": "no-store"}
+        authed, method, email = ws_auth.is_request_authed(request, ws_token=self._ws_token)
+        return web.Response(
+            status=200,
+            text=_dumps({
+                "ok": True,
+                "authenticated": bool(authed),
+                "method": method or None,
+                "email": email if authed else None,
+            }),
+            content_type="application/json",
+            headers=headers,
+        )
+
+    async def _handle_ws_connect(self, request: web.Request) -> web.Response:
+        """Ultra-lightweight 1-shot POST handshake returning the WebSocket URL (protected)."""
+        self._last_inbound_ts = time.time()
+        headers = {**_cors_headers(request), "Cache-Control": "no-store"}
+        body: Dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                raw_json = await request.json()
+                if isinstance(raw_json, dict):
+                    body = raw_json
+            except Exception:
+                pass
+
+        authed, method, email = ws_auth.is_request_authed(request, body=body, ws_token=self._ws_token)
+        issued_token = ""
+        if not authed and (body.get("email") or body.get("username") or body.get("password")):
+            ip = ws_auth.get_client_ip(request)
+            if ws_auth.is_rate_limited(ip):
+                return web.Response(
+                    status=429,
+                    text=_dumps({"ok": False, "e": "rate_limited"}),
+                    content_type="application/json",
+                    headers=headers,
+                )
+            em = str(body.get("email") or body.get("username") or "").strip()
+            pw = str(body.get("password") or "")
+            if ws_auth.verify_credentials(em, pw):
+                ws_auth.clear_login_fails(ip)
+                authed = True
+                method = "credentials"
+                email = ws_auth.get_admin_email()
+                issued_token = ws_auth.create_session_token(email)
+            else:
+                ws_auth.record_login_fail(ip)
+
+        if not authed:
             return web.Response(
                 status=401,
                 text=_dumps({"ok": False, "e": "unauthorized"}),
@@ -377,30 +495,34 @@ class WSGateway:
                 headers=headers,
             )
 
-        proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",", 1)[0].strip().lower()
-        host = (request.headers.get("X-Forwarded-Host") or request.host or f"127.0.0.1:{self._port}").split(",", 1)[0].strip()
-        ws_scheme = "wss" if proto == "https" else "ws"
-        qs = f"?token={provided}" if (self._ws_token and provided) else ""
-        ws_url = f"{ws_scheme}://{host}/ws{qs}"
+        tok_for_url = issued_token or ws_auth.extract_token(request, body=body)
+        ws_url = self._build_ws_url(request, token=tok_for_url)
 
         from app.login.qr import qr_manager
         client = self._resolve_client(None)
-        payload = {
+        payload: Dict[str, Any] = {
             "ok": True,
             "ws_url": ws_url,
             "path": "/ws",
             "port": self._port,
+            "email": email,
+            "auth_method": method,
             "bot_live": bool(client is not None and getattr(client, "listening", False)),
             "api_enabled": bool(self._api_cfg.get("enabled", True)),
             "uid": str(getattr(client, "uid", "") or ""),
             "qr_status": qr_manager.snapshot(include_img=False).get("status", "idle"),
         }
-        return web.Response(
+        if issued_token:
+            payload["token"] = issued_token
+        resp = web.Response(
             status=200,
             text=_dumps(payload),
             content_type="application/json",
             headers=headers,
         )
+        if issued_token:
+            ws_auth.set_session_cookie(resp, issued_token, request)
+        return resp
 
     async def _handle_health(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
@@ -411,8 +533,11 @@ class WSGateway:
 
     async def _handle_bg_preview(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
-        from src.services.pillow.globalBg import get_global_bg_path
         headers = _cors_headers(request)
+        authed, _, _ = ws_auth.is_request_authed(request, ws_token=self._ws_token)
+        if not authed:
+            return web.Response(status=401, text="unauthorized", headers=headers)
+        from src.services.pillow.globalBg import get_global_bg_path
         bg_path = get_global_bg_path()
         if not bg_path or not os.path.isfile(bg_path):
             return web.Response(status=404, text="no_bg", headers=headers)
@@ -422,7 +547,7 @@ class WSGateway:
         except OSError:
             return web.Response(status=404, text="no_bg", headers=headers)
         headers["ETag"] = etag
-        headers["Cache-Control"] = "public, max-age=60"
+        headers["Cache-Control"] = "private, max-age=60"
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers=headers)
         if request.method == "HEAD":
@@ -436,13 +561,17 @@ class WSGateway:
         ws = web.WebSocketResponse(heartbeat=45.0, compress=15, max_msg_size=_WS_MAX_MSG_SIZE)
         await ws.prepare(request)
 
-        token_q = (request.query.get("token") or "").strip()
-        authed = (not self._ws_token) or (token_q == self._ws_token)
-        self._clients[ws] = {"subs": set(_DEFAULT_SUBS), "authed": authed}
+        authed, _, email = ws_auth.is_request_authed(request, ws_token=self._ws_token)
+        self._clients[ws] = {
+            "subs": set(_DEFAULT_SUBS),
+            "authed": bool(authed),
+            "email": email,
+            "ip": ws_auth.get_client_ip(request),
+        }
 
         try:
             if not authed:
-                await self._send(ws, {"ev": "auth_required", "d": {}})
+                await self._send(ws, {"ev": "auth_required", "d": {"mode": "login"}})
             else:
                 await self._send_welcome(ws)
 
@@ -491,7 +620,7 @@ class WSGateway:
         if meta is None:
             return
 
-        if not meta.get("authed") and op not in ("auth", "ping"):
+        if not meta.get("authed") and op not in ("auth", "auth.login", "ping"):
             await self._send(ws, {"id": req_id, "ok": False, "e": "unauthorized"})
             return
 
@@ -503,6 +632,41 @@ class WSGateway:
 
     async def _handle_op(self, op: str, d: dict, meta: dict, ws: web.WebSocketResponse) -> Any:
         loop = asyncio.get_running_loop()
+
+        if op == "ping":
+            return {"t": int(time.time() * 1000)}
+
+        if op == "auth":
+            tok = str(d.get("token") or "").strip()
+            sess = ws_auth.verify_session_token(tok)
+            if sess is not None:
+                meta["authed"] = True
+                meta["email"] = str(sess.get("u") or ws_auth.get_admin_email())
+                asyncio.ensure_future(self._send_welcome(ws))
+                return {"authed": True, "email": meta["email"]}
+            if self._ws_token and tok and ws_auth.hmac.compare_digest(tok.encode("utf-8"), self._ws_token.encode("utf-8")):
+                meta["authed"] = True
+                meta["email"] = ws_auth.get_admin_email()
+                asyncio.ensure_future(self._send_welcome(ws))
+                return {"authed": True, "email": meta["email"]}
+            raise ValueError("invalid_token")
+
+        if op == "auth.login":
+            ip = str(meta.get("ip") or "unknown")
+            if ws_auth.is_rate_limited(ip):
+                raise PermissionError("rate_limited")
+            em = str(d.get("email") or d.get("username") or "").strip()
+            pw = str(d.get("password") or "")
+            if not ws_auth.verify_credentials(em, pw):
+                ws_auth.record_login_fail(ip)
+                raise ValueError("invalid_credentials")
+            ws_auth.clear_login_fails(ip)
+            admin_email = ws_auth.get_admin_email()
+            tok = ws_auth.create_session_token(admin_email)
+            meta["authed"] = True
+            meta["email"] = admin_email
+            asyncio.ensure_future(self._send_welcome(ws))
+            return {"authed": True, "email": admin_email, "token": tok, "expires_in": ws_auth.SESSION_TTL_SECONDS}
 
         if op == "api.config.get":
             return {
@@ -547,17 +711,6 @@ class WSGateway:
 
         if not self._is_op_allowed(op):
             raise PermissionError(f"api_disabled:{op}")
-
-        if op == "ping":
-            return {"t": int(time.time() * 1000)}
-
-        if op == "auth":
-            tok = str(d.get("token") or "").strip()
-            if not self._ws_token or tok == self._ws_token:
-                meta["authed"] = True
-                asyncio.ensure_future(self._send_welcome(ws))
-                return {"authed": True}
-            raise ValueError("invalid_token")
 
         if op == "sub":
             chans = d.get("channels") or ([d["channel"]] if d.get("channel") else [])
@@ -1103,6 +1256,12 @@ class WSGateway:
         app.router.add_route("GET", "/bg/preview", self._handle_bg_preview)
         app.router.add_route("HEAD", "/bg/preview", self._handle_bg_preview)
         app.router.add_route("OPTIONS", "/bg/preview", self._handle_options)
+        app.router.add_route("POST", "/api/auth/login", self._handle_auth_login)
+        app.router.add_route("OPTIONS", "/api/auth/login", self._handle_options)
+        app.router.add_route("POST", "/api/auth/logout", self._handle_auth_logout)
+        app.router.add_route("OPTIONS", "/api/auth/logout", self._handle_options)
+        app.router.add_route("GET", "/api/auth/me", self._handle_auth_me)
+        app.router.add_route("OPTIONS", "/api/auth/me", self._handle_options)
         app.router.add_route("POST", "/api/ws/connect", self._handle_ws_connect)
         app.router.add_route("OPTIONS", "/api/ws/connect", self._handle_options)
         app.router.add_route("POST", "/ws/connect", self._handle_ws_connect)
