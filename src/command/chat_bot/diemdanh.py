@@ -84,7 +84,7 @@ def _save_users(data: dict) -> None:
 
 def _build_headers(cfg: dict) -> dict:
     api_base = str(cfg.get("api_base") or "https://sangdev.online").rstrip("/")
-    token = str(cfg.get("auth_token") or "").strip()
+    token = str(cfg.get("auth_token") or os.environ.get("WEB_CHECKIN_TOKEN", "") or "").strip()
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",

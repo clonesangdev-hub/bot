@@ -644,21 +644,19 @@ class commandHandles:
                     return
             except Exception:
                 pass
-        _min_req = bool(
-            os.environ.get('RENDER')
-            or os.environ.get('LOW_MEM_MODE') == '1'
-            or os.environ.get('MINIMAL_REQUESTS') == '1'
-        )
         _cmd_settings = read_settings(self.uid) or {}
         if isinstance(_cmd_settings.get('cmdAutoReact'), bool):
             _cmd_auto_react = _cmd_settings['cmdAutoReact']
         else:
-            _cmd_auto_react = os.environ.get('CMD_AUTO_REACT', '0' if _min_req else '1') == '1'
+            _cmd_auto_react = os.environ.get('CMD_AUTO_REACT', '1') == '1'
         _cmd_react_icon = str(_cmd_settings.get('cmdReactIcon') or '/-thanks')
         from api.util.msg import Message
         try:
             if _cmd_auto_react:
-                self.sendReaction(data, _cmd_react_icon, threadId, type, 100000000)
+                try:
+                    self.sendReaction(data, _cmd_react_icon, threadId, type, 100000000)
+                except Exception:
+                    pass
             command['main'](self, Message(text=text), data, userId, threadId, type)
         except Exception as e:
             import traceback

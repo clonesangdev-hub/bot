@@ -115,12 +115,7 @@ def _parse_badwords(raw: Any, max_items: int = 100) -> List[str]:
 
 
 def _build_global_settings_dict(settings: dict) -> Dict[str, Any]:
-    _min_req = bool(
-        os.environ.get("RENDER")
-        or os.environ.get("LOW_MEM_MODE") == "1"
-        or os.environ.get("MINIMAL_REQUESTS") == "1"
-    )
-    default_react = os.environ.get("CMD_AUTO_REACT", "0" if _min_req else "1") == "1"
+    default_react = os.environ.get("CMD_AUTO_REACT", "1") == "1"
     return {
         "privateChatOff": bool(settings.get("privateChatOff", False)),
         "ghostStatus": bool(settings.get("ghostStatus", False)),

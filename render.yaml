@@ -17,10 +17,8 @@ services:
         value: "2"
       - key: LOW_MEM_MODE
         value: "1"
-      - key: MINIMAL_REQUESTS
-        value: "1"
       - key: CMD_AUTO_REACT
-        value: "0"
+        value: "1"
       - key: QR_ON_DEMAND
         value: "1"
       - key: QR_MAX_ATTEMPTS
