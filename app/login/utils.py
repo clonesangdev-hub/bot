@@ -129,6 +129,11 @@ def save_username_to_config(username: str, author_id: str, imei: str) -> None:
                                 pass
                         raise
                     updated = True
+                    try:
+                        from app.ws.turso_store import turso_store
+                        turso_store.set_debounced("login_json", data, delay=1.5)
+                    except Exception:
+                        pass
                     break
             if not updated:
                 logger.warning(f"Không tìm thấy bot với imei={imei} hoặc author_id={author_id} để update username")

@@ -64,6 +64,26 @@ def read_settings(uid):
         return data
 
 
+_TURSO_CFG_FILES = frozenset({
+    "adv_status.json",
+    "adv_config.json",
+    "adv_allow.json",
+    "adv_disable.json",
+    "adv_card.json",
+    "rep_react.json",
+    "reactor_burst.json",
+})
+
+
+def _turso_sync_debounced(key: str, data, delay: float = 3.0):
+    try:
+        from app.ws.turso_store import turso_store
+        if not turso_store.is_restoring():
+            turso_store.set_debounced(key, data, delay=delay)
+    except Exception:
+        pass
+
+
 def write_settings(uid, settings):
     key = str(uid)
     data_file_path = f"data/config/bot/{sf}-{key}.json"
@@ -83,6 +103,7 @@ def write_settings(uid, settings):
             raise
         if isinstance(settings, dict):
             _cache_put(key, data_file_path, settings)
+            _turso_sync_debounced(f"bot_settings:{key}", settings, delay=3.0)
         else:
             _SETTINGS_CACHE.pop(key, None)
 
@@ -114,6 +135,7 @@ def update_settings(uid, mutator_fn):
             raise
         if isinstance(settings, dict):
             _cache_put(key, data_file_path, settings)
+            _turso_sync_debounced(f"bot_settings:{key}", settings, delay=3.0)
         else:
             _SETTINGS_CACHE.pop(key, None)
         return settings
@@ -152,6 +174,10 @@ def save_json(path, data):
             uid = base[len(prefix):-5]
             if uid:
                 _SETTINGS_CACHE.pop(uid, None)
+                if isinstance(data, dict):
+                    _turso_sync_debounced(f"bot_settings:{uid}", data, delay=3.0)
+        elif base in _TURSO_CFG_FILES:
+            _turso_sync_debounced(f"cfg:{base}", data, delay=2.0)
 
 
 def ensure_dir(path: str):

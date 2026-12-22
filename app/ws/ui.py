@@ -73,6 +73,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
       <span class="pill">Bots <b id="botsN">-</b></span>
       <span class="pill">JSON <b id="jsz">-</b> KB (<b id="jcnt">-</b>)</span>
       <span class="pill">KA <b id="ka">-</b></span>
+      <span class="pill">DB <b id="dbSt">-</b></span>
       <span class="pill" id="userPill" style="display:none"><b id="userEmail"></b></span>
       <button class="d" style="padding:3px 9px;border-radius:999px" onclick="doLogout()">Đăng xuất Web</button>
     </div>
@@ -89,7 +90,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
       <div class="row" style="justify-content:center">
         <button class="p" onclick="req('qr.start',{force:true})">+ Thêm / Quét QR Zalo</button>
         <button onclick="req('qr.cancel')">Huỷ QR</button>
-        <button class="d" onclick="logoutAll()">Đăng xuất Zalo</button>
+        <button class="d" onclick="logoutAll()">Xoá hết Zalo</button>
         <button onclick="exportSession()">Backup</button>
       </div>
     </div>
@@ -321,6 +322,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
       $('jcnt').textContent = `${s.store.count}/${s.store.max_items}`;
     }
     if(s.keepalive) $('ka').textContent = s.keepalive.enabled ? `ON(${s.keepalive.count}/${s.keepalive.skipped||0})` : 'OFF';
+    if($('dbSt')) $('dbSt').textContent = (s.turso && s.turso.enabled) ? 'Turso' : 'Local';
   }
 
   function renderBotSelector(list){

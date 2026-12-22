@@ -7,6 +7,7 @@ __pycache__/
 .venv/
 venv/
 .git/
+.env
 node_modules/
 assets_cache/
 assets/log/

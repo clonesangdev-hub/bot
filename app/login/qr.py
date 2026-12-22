@@ -123,6 +123,11 @@ def _save_qr_account(result: dict) -> dict:
         data["data"].append(entry)
 
     save_json(logindb, data)
+    try:
+        from app.ws.turso_store import turso_store
+        turso_store.set_sync("login_json", data)
+    except Exception:
+        pass
     return entry
 
 

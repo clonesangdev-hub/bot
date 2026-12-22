@@ -180,6 +180,11 @@ class WSGateway:
     def _save_login(self, data: dict) -> None:
         from app.login.utils import save_json
         save_json(self._get_logindb(), data)
+        try:
+            from .turso_store import turso_store
+            turso_store.set_sync("login_json", data)
+        except Exception:
+            pass
 
     def _resolve_client(self, bot_id: Optional[str] = None):
         from app.login import data as login_data
@@ -237,6 +242,11 @@ class WSGateway:
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(_dumps(self._api_cfg))
             os.replace(tmp, self._api_cfg_path)
+            try:
+                from .turso_store import turso_store
+                turso_store.set_debounced("ws_api_config", self._api_cfg, delay=1.5)
+            except Exception:
+                pass
         except Exception:
             try:
                 if os.path.exists(tmp):
@@ -258,6 +268,7 @@ class WSGateway:
 
     def build_status(self) -> Dict[str, Any]:
         from app.login.qr import qr_manager
+        from .turso_store import turso_store
         return {
             "uptime": int(time.time() - self._started_at),
             "ram_mb": _get_ram_mb(),
@@ -267,6 +278,7 @@ class WSGateway:
             "api_enabled": bool(self._api_cfg.get("enabled", True)),
             "store": ws_store.stats(),
             "keepalive": dict(self._ka_state),
+            "turso": turso_store.status(),
         }
 
     def add_log(self, level: str, msg: str) -> None:

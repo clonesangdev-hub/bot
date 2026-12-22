@@ -41,8 +41,19 @@ def main():
     ws_store = None
     try:
         from app.ws import ws_hub as _ws_hub, ws_store as _ws_store
+        from app.ws.turso_store import turso_store as _turso_store
         ws_hub = _ws_hub
         ws_store = _ws_store
+
+        # 0. Restore persistent session/settings from Turso (isolated zbot_kv table) BEFORE gateway/bots start.
+        try:
+            _t_res = _turso_store.restore_all_to_disk()
+            if _t_res.get("enabled"):
+                logger.info(
+                    f"[Turso] Đã đồng bộ bảng zbot_kv: khôi phục {_t_res.get('restored', 0)} mục, seed {_t_res.get('seeded', 0)} mục"
+                )
+        except Exception as _te:
+            logger.warning(f"[Turso] Lỗi khôi phục khi khởi động: {_te}")
 
         # 1. Start unified WebSocket gateway FIRST so Render /health & /ws are immediately live.
         port = ws_hub.start(host="0.0.0.0")
@@ -167,6 +178,11 @@ def main():
         try:
             if ws_store is not None:
                 ws_store.flush(force=True)
+        except Exception:
+            pass
+        try:
+            from app.ws.turso_store import turso_store as _turso_store
+            _turso_store.flush()
         except Exception:
             pass
         try:

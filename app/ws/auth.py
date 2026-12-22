@@ -58,14 +58,20 @@ def _get_secret() -> bytes:
             pass
         sec = secrets.token_bytes(32)
         _secret_cache = sec
+        sec_obj = {"secret": sec.hex(), "created_at": int(time.time())}
         try:
             parent = os.path.dirname(path)
             if parent:
                 os.makedirs(parent, exist_ok=True)
             tmp = f"{path}.tmp.{threading.get_ident()}"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"secret": sec.hex(), "created_at": int(time.time())}, f, separators=(",", ":"))
+                json.dump(sec_obj, f, separators=(",", ":"))
             os.replace(tmp, path)
+        except Exception:
+            pass
+        try:
+            from .turso_store import turso_store
+            turso_store.set_sync("portal_auth", sec_obj)
         except Exception:
             pass
         return _secret_cache
