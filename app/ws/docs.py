@@ -480,6 +480,64 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "params": {"uid": "string", "action": "string", "compact": "bool?"},
         "example": {"op": "user.role.action", "id": 50, "d": {"uid": "<UID>", "action": "add_admin", "compact": True}},
     },
+    {
+        "op": "user.search",
+        "group": "user",
+        "title": "Tìm kiếm người dùng theo TÊN (không dấu) hoặc UID",
+        "description": "Quét members_cache, cache runtime, groups_cache, web_checkin_users và các danh sách quyền/ACL; trả về tên, avatar, nhóm, webId và cờ quyền.",
+        "params": {"author_id": "string?", "q": "string", "groupId": "string?", "limit": "int? (default 30)"},
+        "example": {"op": "user.search", "id": 501, "d": {"q": "thanh", "limit": 20}},
+    },
+    {
+        "op": "user.friends.sync",
+        "group": "user",
+        "title": "Đồng bộ danh sách bạn bè Zalo vào cache tìm tên",
+        "description": "Gọi fetchAllFriends() để nạp tên thật & avatar vào members_cache_<uid>.json và đồng bộ lên Turso.",
+        "params": {"author_id": "string?"},
+        "example": {"op": "user.friends.sync", "id": 502, "d": {}},
+    },
+
+    # --- CHECKIN (sangdev.online) ---
+    {
+        "op": "checkin.config.get",
+        "group": "checkin",
+        "title": "Xem cấu hình điểm danh web sangdev.online",
+        "description": "Trả api_base, enabled, has_token, token_preview (đã che), fixed_amount, streak_rewards, daily_limit=1, số user liên kết & đã điểm danh hôm nay.",
+        "params": {},
+        "example": {"op": "checkin.config.get", "id": 503, "d": {}},
+    },
+    {
+        "op": "checkin.config.update",
+        "group": "checkin",
+        "title": "Set Token / Cấu hình điểm danh web (sangdev.online)",
+        "description": "Cập nhật auth_token (JWT hoặc sk_...), api_base, enabled, fixed_amount (null = chuỗi 7 ngày), streak_rewards; tự đồng bộ ngay lên Turso (giới hạn cứng 1 lần/ngày VN).",
+        "params": {"enabled": "bool?", "api_base": "string?", "auth_token": "string?", "clear_token": "bool?", "fixed_amount": "int|null?", "streak_rewards": "int[]|string?", "description_template": "string?"},
+        "example": {"op": "checkin.config.update", "id": 504, "d": {"enabled": True, "api_base": "https://sangdev.online"}},
+    },
+    {
+        "op": "checkin.test",
+        "group": "checkin",
+        "title": "Kiểm tra Token điểm danh web",
+        "description": "Gọi /api/admin/users/{web_id}/inspect trên sangdev.online để xác nhận token còn hoạt động.",
+        "params": {"web_id": "int? (default 1)"},
+        "example": {"op": "checkin.test", "id": 505, "d": {"web_id": 1}},
+    },
+    {
+        "op": "checkin.users.list",
+        "group": "checkin",
+        "title": "Danh sách user liên kết & điểm danh web",
+        "description": "Hỗ trợ tìm theo tên/UID/web_id không dấu; hiển thị trạng thái checked_today (VN UTC+7), streak và tổng tiền.",
+        "params": {"author_id": "string?", "q": "string?"},
+        "example": {"op": "checkin.users.list", "id": 506, "d": {"q": ""}},
+    },
+    {
+        "op": "checkin.users.manage",
+        "group": "checkin",
+        "title": "Quản lý user điểm danh web",
+        "description": "action: unlink (huỷ liên kết web) hoặc reset_today (cho phép điểm danh lại trong ngày).",
+        "params": {"action": "unlink|reset_today", "zalo_uid": "string?", "web_id": "string?"},
+        "example": {"op": "checkin.users.manage", "id": 507, "d": {"action": "reset_today", "zalo_uid": "<UID>"}},
+    },
 
     # --- ADV ---
     {

@@ -229,6 +229,9 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
             <button id="btnAdvAllOff" class="sm d">Bỏ hết</button>
           </span>
         </div>
+        <div id="advGrpSearchWrap" style="display:none">
+          <input id="advGrpSearch" placeholder="Tìm nhóm ADV theo tên (không dấu)..." style="width:100%">
+        </div>
         <div id="advGrpBox" class="feed" style="max-height:125px;display:none"></div>
       </div>
 
@@ -295,10 +298,11 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
         </span>
       </h3>
       <div class="row">
-        <input id="grpFilter" placeholder="Lọc tên nhóm..." style="width:200px">
+        <input id="grpFilter" placeholder="Tìm nhóm theo tên (gõ không dấu cũng ra)..." style="width:260px">
         <select id="featGrpSel" style="flex:1;min-width:230px"><option value="">-- Chọn nhóm --</option></select>
         <span id="featGrpMeta" class="mu"></span>
       </div>
+      <div id="grpQuickList" class="chips" style="display:none;max-height:110px;overflow:auto"></div>
       <div id="multiBoxPanel" class="multiPanel">
         <div class="row" style="justify-content:space-between">
           <span><b>Chọn nhiều Box để áp dụng / copy cấu hình:</b> <span id="multiCnt" class="ok">0 box</span></span>
@@ -403,9 +407,16 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
       </div>
 
       <div class="card">
-        <h3>Quyền người dùng &amp; Miễn trừ Anti (ACL)</h3>
+        <h3>Quyền người dùng &amp; Miễn trừ Anti (ACL) — Tìm theo tên</h3>
         <div class="row">
-          <input id="roleUid" placeholder="UID người dùng" style="flex:1;min-width:130px">
+          <input id="userSearchInput" placeholder="Nhập tên để tìm (VD: Sang, Thanh, Khánh)..." style="flex:1;min-width:170px">
+          <button id="btnUserSearch" class="sm p">Tìm</button>
+          <button id="btnFriendsSync" class="sm">Đồng bộ bạn bè</button>
+        </div>
+        <div id="userSearchBox" class="feed" style="max-height:190px"><div class="mu">Gõ tên người dùng ở trên để tìm và bấm chọn nhanh (không cần nhớ UID)...</div></div>
+        <div id="selUserBadge" class="pill mu" style="display:none"></div>
+        <div class="row">
+          <input id="roleUid" placeholder="Hoặc UID tự động điền khi chọn" style="flex:1;min-width:130px">
           <select id="roleAct">
             <option value="add_admin">Thêm Admin Bot</option>
             <option value="remove_admin">Gỡ Admin Bot</option>
@@ -421,13 +432,52 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
           <button id="btnApplyRole" class="p sm">Áp dụng</button>
         </div>
         <div class="row">
-          <input id="aclUid" placeholder="UID miễn trừ anti (bypass)" style="flex:1;min-width:130px">
+          <input id="aclUid" placeholder="UID miễn trừ anti (tự điền khi chọn)" style="flex:1;min-width:130px">
           <button id="btnAclGrant" class="sm g">+ Bypass</button>
           <button id="btnAclRevoke" class="sm d">Gỡ</button>
           <button id="btnAclLoad" class="sm">Tải ACL</button>
         </div>
-        <div id="aclBox" class="feed" style="max-height:130px"><div class="mu">Bấm Tải ACL để xem...</div></div>
+        <div id="aclBox" class="feed" style="max-height:110px"><div class="mu">Bấm Tải ACL để xem...</div></div>
         <button id="btnDashboard" class="sm">Xem Dashboard JSON đầy đủ</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Điểm danh Web (sangdev.online) — Cộng tiền 1 lần / ngày
+        <span class="row">
+          <span id="ddTokSt" class="pill mu">Token: -</span>
+          <span id="ddStat" class="pill mu">Hôm nay: -</span>
+          <button id="btnDdLoad" class="sm">Tải cấu hình</button>
+        </span>
+      </h3>
+      <div class="swCard" id="scDdEn">
+        <div class="swInfo"><span class="swTitle">Bật Điểm danh Web</span><span class="swDesc">Mỗi người dùng &amp; mỗi ID web tối đa 1 lần / ngày (giờ VN UTC+7), lưu ngay lên Turso</span></div>
+        <label class="sw"><input id="ddEnabled" type="checkbox" checked><span></span></label>
+      </div>
+      <div class="row">
+        <input id="ddApiBase" value="https://sangdev.online" placeholder="https://sangdev.online" style="flex:1;min-width:190px">
+        <input id="ddToken" type="password" placeholder="Dán Token / API Key sk_... mới (để trống = giữ token cũ)" style="flex:2;min-width:220px">
+      </div>
+      <div class="row">
+        <input id="ddFixedAmt" type="number" min="0" placeholder="Thưởng cố định (trống = chuỗi 7 ngày)" style="width:220px">
+        <input id="ddStreak" placeholder="Chuỗi 7 ngày: 1000,1500,2000,2500,3000,4000,5000" style="flex:1;min-width:200px">
+      </div>
+      <div class="row">
+        <input id="ddDesc" placeholder="Mô tả cộng tiền: Điểm danh Zalo (Ngày {day})" style="flex:1;min-width:200px">
+        <button id="btnDdSave" class="p">Lưu Token &amp; Cấu hình Web</button>
+        <button id="btnDdTest" class="g">Test Token (ID #1)</button>
+        <button id="btnDdClearTok" class="d sm">Xoá token</button>
+      </div>
+      <pre id="ddOut" style="max-height:80px">Kết quả cấu hình / test token web...</pre>
+      <div class="row">
+        <input id="ddUserSearch" placeholder="Tìm user liên kết theo tên, UID, ID web..." style="flex:1;min-width:190px">
+        <button id="btnDdUsersLoad" class="sm p">Tải DS điểm danh</button>
+      </div>
+      <div style="overflow:auto;max-height:220px">
+        <table>
+          <thead><tr><th>User Zalo</th><th>Web ID / Tên</th><th>Hôm nay</th><th>Chuỗi / Ngày</th><th>Tổng nhận</th><th>Thao tác</th></tr></thead>
+          <tbody id="ddUsersBox"><tr><td colspan="6" class="mu">Bấm "Tải DS điểm danh" để xem...</td></tr></tbody>
+        </table>
       </div>
     </div>
 
@@ -509,6 +559,9 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   let ws = null, seq = 0, retry = 1000, retryTimer = null, pend = {}, liveOn = false, loggedIn = false, apiEnabled = true;
   let botsCache = [], docsCache = null, curSnip = 'javascript', curOpGrp = 'all';
   let grpCache = [], cmdCache = [], dlAutoSet = new Set(), muteAllMap = {}, multiSel = new Set(), curMemFilter = 'all';
+  let advGrpCache = [], userSearchTimer = null;
+
+  const stripVn = s => String(s || '').toLowerCase().replace(/đ/g, 'd').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 
   const ANTI_DEFS = [
     ['antiUrl','Chặn Link (URL)','Tự xoá & cảnh báo link rác'],
@@ -594,7 +647,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     document.querySelectorAll('.tabBtn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     document.querySelectorAll('.tabPane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
     if (name === 'groups' && loggedIn) { loadFeaturesLight(); loadGroupListForFeat(); }
-    if (name === 'features' && loggedIn) { loadFeatures(); if (!cmdCache.length) loadCmds(); }
+    if (name === 'features' && loggedIn) { loadFeatures(); loadCheckinCfg(); if (!cmdCache.length) loadCmds(); }
     if (name === 'docs' && loggedIn) { loadDocs(false); }
   }
 
@@ -755,11 +808,18 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
 
   function renderAdvGroups(r) {
     if (!r) return;
+    advGrpCache = r.groups || [];
     $('advGrpSt').textContent = `ADV (${r.mode}): ${r.allowedCount}/${r.total} nhóm`;
+    $('advGrpSearchWrap').style.display = 'block';
     const box = $('advGrpBox'); box.style.display = 'flex';
-    box.innerHTML = (r.groups || []).map(g =>
+    filterAdvGroups();
+  }
+  function filterAdvGroups() {
+    const q = stripVn(($('advGrpSearch') && $('advGrpSearch').value) || '').trim();
+    const list = q ? advGrpCache.filter(g => stripVn(g.name).includes(q) || String(g.id).includes(q)) : advGrpCache;
+    $('advGrpBox').innerHTML = list.map(g =>
       `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-adv-gid="${esc(g.id)}" ${g.allowed ? 'checked' : ''}><span>${esc(g.name)} <span class="mu">(${esc(g.totalMember)})</span></span></label>`
-    ).join('') || '<div class="mu">Chưa có nhóm</div>';
+    ).join('') || '<div class="mu">Không tìm thấy nhóm phù hợp</div>';
   }
 
   function loadBg() {
@@ -822,14 +882,23 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   }
 
   function renderGroupDropdown() {
-    const q = ($('grpFilter').value || '').trim().toLowerCase();
-    const list = q ? grpCache.filter(g => String(g.name || '').toLowerCase().includes(q) || String(g.id).includes(q)) : grpCache;
+    const q = stripVn(($('grpFilter').value || '').trim());
+    const list = q ? grpCache.filter(g => stripVn(g.name).includes(q) || String(g.id).includes(q)) : grpCache;
     const sel = $('featGrpSel'), prev = sel.value;
     sel.innerHTML = '<option value="">-- Chọn nhóm --</option>' + list.map(g =>
       `<option value="${esc(g.id)}">${esc((g.botOn ? '● ' : '○ ') + g.name)} (${esc(g.totalMember)})</option>`
     ).join('');
     if (prev && list.some(g => String(g.id) === prev)) sel.value = prev;
     else if (list.length) sel.value = String(list[0].id);
+    const ql = $('grpQuickList');
+    if (q) {
+      ql.style.display = 'flex';
+      ql.innerHTML = list.slice(0, 20).map(g =>
+        `<button class="chip ${String(g.id) === sel.value ? 'active' : ''}" data-pick-gid="${esc(g.id)}">${esc((g.botOn ? '● ' : '○ ') + g.name)} (${esc(g.totalMember)})</button>`
+      ).join('') || '<span class="mu">Không có nhóm khớp từ khoá</span>';
+    } else {
+      ql.style.display = 'none';
+    }
   }
 
   function renderMultiBoxList() {
@@ -916,6 +985,79 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
 
   function loadCmds() {
     req('bot.commands', botArg()).then(r => { cmdCache = (r && r.commands) || []; renderCmdList(); });
+  }
+
+  // --- SMART USER NAME SEARCH & CHECK-IN ---
+  function selectUser(uid, name) {
+    $('roleUid').value = uid;
+    $('aclUid').value = uid;
+    const b = $('selUserBadge');
+    b.style.display = 'inline-flex';
+    b.innerHTML = `Đang chọn: <b>${esc(name || uid)}</b> (${esc(uid)})`;
+  }
+
+  function runUserSearch() {
+    const q = ($('userSearchInput').value || '').trim();
+    req('user.search', botArg({q, limit: 25})).then(r => {
+      if (!r) return;
+      const list = r.users || [];
+      $('userSearchBox').innerHTML = list.map(u => {
+        const av = u.avatar ? `<img class="av" src="${esc(u.avatar)}" alt="">` : '';
+        const tags = [
+          u.isDev ? '<span class="tag t-ws">Dev</span>' : '',
+          u.isHighAdmin ? '<span class="tag t-ev">High</span>' : '',
+          u.isAdmin ? '<span class="tag t-out">Admin</span>' : '',
+          u.hasBypass ? '<span class="tag t-in">Bypass</span>' : '',
+          u.isBlocked ? '<span class="tag" style="color:#fca5a5">Blocked</span>' : '',
+          u.webId ? `<span class="tag">#${esc(u.webId)}</span>` : ''
+        ].filter(Boolean).join('');
+        const grps = (u.groups && u.groups.length) ? ` • ${esc(u.groups.slice(0, 2).join(', '))}` : '';
+        return `<div class="fi row" style="justify-content:space-between;padding:5px 2px">
+          <div class="row" style="min-width:0;flex:1">${av}<div style="min-width:0"><div><b>${esc(u.name)}</b> ${tags}</div><div class="mu" style="font-size:11px">${esc(u.uid)}${grps}</div></div></div>
+          <div class="row">
+            <button class="sm" data-upick="${esc(u.uid)}" data-uname="${esc(u.name)}">Chọn</button>
+            <button class="sm p" data-urole="${u.isAdmin ? 'remove_admin' : 'add_admin'}" data-uid="${esc(u.uid)}">${u.isAdmin ? '-Adm' : '+Adm'}</button>
+            <button class="sm ${u.hasBypass ? 'd' : 'g'}" data-uacl="${u.hasBypass ? 'revoke' : 'grant'}" data-uid="${esc(u.uid)}">${u.hasBypass ? '-Byp' : '+Byp'}</button>
+            <button class="sm d" data-urole="${u.isBlocked ? 'unblock_bot' : 'block_bot'}" data-uid="${esc(u.uid)}">${u.isBlocked ? 'Mở' : 'Chặn'}</button>
+          </div>
+        </div>`;
+      }).join('') || '<div class="mu">Không tìm thấy user. Bấm "Đồng bộ bạn bè" hoặc "Tải tên TV box này" ở tab Nhóm để có thêm tên!</div>';
+    });
+  }
+
+  function loadCheckinCfg() {
+    req('checkin.config.get').then(r => {
+      if (!r) return;
+      $('ddEnabled').checked = !!r.enabled; setCardOn('scDdEn', r.enabled);
+      $('ddApiBase').value = r.api_base || 'https://sangdev.online';
+      $('ddFixedAmt').value = r.fixed_amount != null ? r.fixed_amount : '';
+      $('ddStreak').value = (r.streak_rewards || []).join(',');
+      $('ddDesc').value = r.description_template || 'Điểm danh Zalo (Ngày {day})';
+      $('ddTokSt').textContent = r.has_token ? `Token: ${r.token_preview} (${r.token_source})` : 'Token: CHƯA SET';
+      $('ddStat').textContent = `Hôm nay: ${r.today_count || 0} • LK: ${r.linked_count || 0} • 1 lần/ngày`;
+    });
+  }
+
+  function loadCheckinUsers() {
+    const q = ($('ddUserSearch').value || '').trim();
+    req('checkin.users.list', botArg({q})).then(r => {
+      if (!r) return;
+      const list = r.users || [];
+      $('ddUsersBox').innerHTML = list.map(u => {
+        const st = u.checked_today ? '<span class="ok">Đã điểm danh ✅</span>' : '<span class="mu">Chưa</span>';
+        return `<tr>
+          <td><b>${esc(u.zalo_name)}</b><div class="mu" style="font-size:11px">${esc(u.zalo_uid)}</div></td>
+          <td>#${esc(u.web_id || '-')} ${esc(u.web_name || '')}</td>
+          <td>${st}</td>
+          <td>${esc(u.streak || 0)} / ${esc(u.total_days || 0)}</td>
+          <td>${esc(Number(u.total_earned || 0).toLocaleString('vi-VN'))}đ</td>
+          <td class="row">
+            <button class="sm w" data-dd-act="reset_today" data-zuid="${esc(u.zalo_uid)}" data-wid="${esc(u.web_id || '')}">Reset ngày</button>
+            <button class="sm d" data-dd-act="unlink" data-zuid="${esc(u.zalo_uid)}" data-wid="${esc(u.web_id || '')}">Huỷ LK</button>
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="6" class="mu">Không có user nào.</td></tr>';
+    });
   }
 
   function renderCmdList() {
@@ -1081,6 +1223,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     })).then(r => out('adv.update', r));
   });
   $('btnLoadAdvGroups').addEventListener('click', () => req('adv.groups.list', botArg()).then(renderAdvGroups));
+  $('advGrpSearch').addEventListener('input', filterAdvGroups);
   $('btnAdvAllOn').addEventListener('click', () => req('adv.groups.update', botArg({selectAll: true})).then(renderAdvGroups));
   $('btnAdvAllOff').addEventListener('click', () => req('adv.groups.update', botArg({clearAll: true})).then(renderAdvGroups));
   $('bgScope').addEventListener('change', loadBg);
@@ -1104,6 +1247,11 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   $('btnGrpListLoad').addEventListener('click', loadGroupListForFeat);
   $('btnSysSyncGroups').addEventListener('click', () => req('group.sync', botArg()).then(r => { gOut('group.sync', {synced: r && r.synced_count, members: r && r.synced_members}); loadGroupListForFeat(); }));
   $('grpFilter').addEventListener('input', () => { renderGroupDropdown(); renderSelectedGroup(); });
+  $('grpQuickList').addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-pick-gid]'); if (!b) return;
+    $('featGrpSel').value = b.dataset.pickGid;
+    renderGroupDropdown(); renderSelectedGroup();
+  });
   $('featGrpSel').addEventListener('change', () => { renderSelectedGroup(); });
   $('btnMultiBoxToggle').addEventListener('click', () => { $('multiBoxPanel').classList.toggle('open'); renderMultiBoxList(); });
   $('btnMultiSelAll').addEventListener('click', () => { grpCache.forEach(g => multiSel.add(String(g.id))); renderMultiBoxList(); });
@@ -1180,6 +1328,46 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   $('btnSysHealth').addEventListener('click', () => req('system.health', {}).then(r => fOut('system.health', r)));
   $('btnTopGlobal').addEventListener('click', () => req('group.chat.top', botArg({n: 15})).then(r => fOut('group.chat.top', r)));
   $('btnApplyRole').addEventListener('click', () => req('user.role.action', botArg({uid: $('roleUid').value.trim(), action: $('roleAct').value, compact: true})).then(r => fOut('user.role.action', r)));
+  $('btnUserSearch').addEventListener('click', runUserSearch);
+  $('userSearchInput').addEventListener('input', () => {
+    if (userSearchTimer) clearTimeout(userSearchTimer);
+    userSearchTimer = setTimeout(runUserSearch, 220);
+  });
+  $('btnFriendsSync').addEventListener('click', () => req('user.friends.sync', botArg()).then(r => { fOut('user.friends.sync', r); runUserSearch(); }));
+  $('userSearchBox').addEventListener('click', ev => {
+    const bp = ev.target.closest('button[data-upick]');
+    if (bp) { selectUser(bp.dataset.upick, bp.dataset.uname); return; }
+    const br = ev.target.closest('button[data-urole]');
+    if (br) { req('user.role.action', botArg({uid: br.dataset.uid, action: br.dataset.urole, compact: true})).then(r => { fOut('role', r); runUserSearch(); }); return; }
+    const ba = ev.target.closest('button[data-uacl]');
+    if (ba) { req('group.acl.set', botArg({uid: ba.dataset.uid, action: ba.dataset.uacl, flag: 'bypass'})).then(r => { fOut('acl', r); runUserSearch(); }); }
+  });
+  $('ddEnabled').addEventListener('change', () => setCardOn('scDdEn', $('ddEnabled').checked));
+  $('btnDdLoad').addEventListener('click', loadCheckinCfg);
+  $('btnDdSave').addEventListener('click', () => {
+    const payload = {
+      enabled: $('ddEnabled').checked,
+      api_base: $('ddApiBase').value.trim() || 'https://sangdev.online',
+      fixed_amount: $('ddFixedAmt').value.trim() || null,
+      streak_rewards: $('ddStreak').value.trim(),
+      description_template: $('ddDesc').value.trim(),
+    };
+    const tok = $('ddToken').value.trim();
+    if (tok) payload.auth_token = tok;
+    req('checkin.config.update', payload).then(r => {
+      $('ddToken').value = '';
+      $('ddOut').textContent = JSON.stringify(r, null, 2);
+      loadCheckinCfg();
+    });
+  });
+  $('btnDdTest').addEventListener('click', () => req('checkin.test', {web_id: 1}).then(r => { $('ddOut').textContent = JSON.stringify(r, null, 2); }));
+  $('btnDdClearTok').addEventListener('click', () => { if (confirm('Xoá token web lưu trong config?')) req('checkin.config.update', {clear_token: true}).then(r => { $('ddOut').textContent = JSON.stringify(r, null, 2); loadCheckinCfg(); }); });
+  $('btnDdUsersLoad').addEventListener('click', loadCheckinUsers);
+  $('ddUserSearch').addEventListener('input', loadCheckinUsers);
+  $('ddUsersBox').addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-dd-act]'); if (!b) return;
+    req('checkin.users.manage', {action: b.dataset.ddAct, zalo_uid: b.dataset.zuid, web_id: b.dataset.wid}).then(r => { $('ddOut').textContent = JSON.stringify(r, null, 2); loadCheckinUsers(); loadCheckinCfg(); });
+  });
   $('btnAclLoad').addEventListener('click', () => req('group.acl.list', botArg()).then(r => {
     const ents = (r && r.entries) || [];
     $('aclBox').innerHTML = ents.map(e => `<div class="fi"><b>${esc(e.name || e.uid)}</b> <span class="mu">(${esc(e.uid)})</span> <span class="ok">${esc((e.flags || []).join(','))}</span></div>`).join('') || '<div class="mu">Trống</div>';

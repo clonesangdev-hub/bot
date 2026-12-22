@@ -23,6 +23,8 @@ _LOCK = threading.Lock()
 _IN_FLIGHT: set[str] = set()
 
 _DEFAULT_CONFIG = {
+    "enabled": True,
+    "daily_limit": 1,
     "api_base": "https://sangdev.online",
     "auth_token": "",
     "fixed_amount": None,
@@ -31,6 +33,10 @@ _DEFAULT_CONFIG = {
     "verify_user_on_link": True,
     "timeout_seconds": 15,
 }
+
+
+def _effective_token(cfg: dict) -> str:
+    return str((cfg or {}).get("auth_token") or os.environ.get("WEB_CHECKIN_TOKEN", "") or "").strip()
 
 
 def _load_json_safe(path: str, default: dict) -> dict:
@@ -50,8 +56,34 @@ def _save_json_safe(path: str, data: dict) -> None:
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        raise
+
+
+def _sync_turso_async(key: str, data: dict) -> None:
+    try:
+        from app.ws.turso_store import turso_store
+        if turso_store.is_restoring() or not turso_store.is_enabled():
+            return
+        snap = json.loads(json.dumps(data))
+        threading.Thread(
+            target=turso_store.set_sync,
+            args=(key, snap),
+            name=f"turso-dd-{key[-8:]}",
+            daemon=True,
+        ).start()
+    except Exception:
+        pass
 
 
 def _load_config() -> dict:
@@ -59,18 +91,14 @@ def _load_config() -> dict:
         cfg = _load_json_safe(CONFIG_PATH, _DEFAULT_CONFIG)
     merged = json.loads(json.dumps(_DEFAULT_CONFIG))
     merged.update(cfg)
+    merged["daily_limit"] = 1
     return merged
 
 
 def _save_config(cfg: dict) -> None:
     with _LOCK:
         _save_json_safe(CONFIG_PATH, cfg)
-    try:
-        from app.ws.turso_store import turso_store
-        if not turso_store.is_restoring():
-            turso_store.set_debounced("cfg:web_checkin_config.json", cfg, delay=2.0)
-    except Exception:
-        pass
+    _sync_turso_async("cfg:web_checkin_config.json", cfg)
 
 
 def _load_users() -> dict:
@@ -86,17 +114,12 @@ def _load_users() -> dict:
 def _save_users(data: dict) -> None:
     with _LOCK:
         _save_json_safe(USERS_PATH, data)
-    try:
-        from app.ws.turso_store import turso_store
-        if not turso_store.is_restoring():
-            turso_store.set_debounced("cfg:web_checkin_users.json", data, delay=3.0)
-    except Exception:
-        pass
+    _sync_turso_async("cfg:web_checkin_users.json", data)
 
 
 def _build_headers(cfg: dict) -> dict:
     api_base = str(cfg.get("api_base") or "https://sangdev.online").rstrip("/")
-    token = str(cfg.get("auth_token") or os.environ.get("WEB_CHECKIN_TOKEN", "") or "").strip()
+    token = _effective_token(cfg)
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
@@ -132,7 +155,7 @@ def _extract_error_msg(resp: requests.Response, fallback: str) -> str:
 
 def _inspect_web_user(cfg: dict, web_id: int) -> tuple[bool, dict | None, str | None]:
     api_base = str(cfg.get("api_base") or "https://sangdev.online").rstrip("/")
-    token = str(cfg.get("auth_token") or "").strip()
+    token = _effective_token(cfg)
     if not token:
         return (
             False,
@@ -177,7 +200,7 @@ def _adjust_web_balance(
     cfg: dict, web_id: int, amount: int, description: str
 ) -> tuple[bool, float | None, str | None]:
     api_base = str(cfg.get("api_base") or "https://sangdev.online").rstrip("/")
-    token = str(cfg.get("auth_token") or "").strip()
+    token = _effective_token(cfg)
     if not token:
         return (
             False,
@@ -715,6 +738,14 @@ def diemdanhCommand(self, message, data, userId, threadId, type):
             self,
             f"Đã đặt mức thưởng cố định mỗi lần điểm danh là {_format_vnd(int(raw_val))}.",
             data, threadId, type, MsgStyle.SUCCESS,
+        )
+
+    cfg_chk = _load_config()
+    if not cfg_chk.get("enabled", True):
+        return _reply(
+            self,
+            "Tính năng điểm danh web hiện đang tạm tắt.",
+            data, threadId, type, MsgStyle.WARNING,
         )
 
     users_data = _load_users()

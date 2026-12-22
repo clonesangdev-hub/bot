@@ -443,6 +443,22 @@ class TursoStore:
                     _atomic_write_json(dst, val)
                     summary["restored"] += 1
                     summary["keys"].append(k)
+
+            # 8. Per-account member name caches: members_cache:<uid> -> <base_dir>/members_cache_<uid>.json
+            for k, val in remote.items():
+                if not k.startswith("members_cache:") or not isinstance(val, dict):
+                    continue
+                uid = k[len("members_cache:"):].strip()
+                if not uid or "/" in uid or "\\" in uid or ".." in uid:
+                    continue
+                dst = os.path.join(base_dir, f"members_cache_{uid}.json")
+                local_mc = _read_json_safe(dst)
+                l_named = sum(1 for v in local_mc.values() if isinstance(v, dict) and v.get("name")) if isinstance(local_mc, dict) else 0
+                r_named = sum(1 for v in val.values() if isinstance(v, dict) and v.get("name"))
+                if not local_mc or r_named > l_named:
+                    _atomic_write_json(dst, val)
+                    summary["restored"] += 1
+                    summary["keys"].append(k)
         finally:
             self._restoring = False
 

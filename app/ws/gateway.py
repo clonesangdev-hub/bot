@@ -183,7 +183,11 @@ API_GROUPS: Dict[str, tuple] = {
         "group.mute.list", "group.mute.set", "group.acl.list", "group.acl.set",
         "anti.threshold.get", "anti.threshold.set", "group.violations.list", "group.violations.clear",
     ),
-    "user": ("global.settings.update", "user.role.action"),
+    "user": ("global.settings.update", "user.role.action", "user.search", "user.friends.sync"),
+    "checkin": (
+        "checkin.config.get", "checkin.config.update", "checkin.test",
+        "checkin.users.list", "checkin.users.manage",
+    ),
     "adv": ("adv.get", "adv.update", "adv.broadcast", "adv.groups.list", "adv.groups.update"),
     "bg": ("bg.get", "bg.set", "bg.reset"),
     "icon": ("zalo.react", "zalo.icon", "zalo.sticker", "icon.settings.get", "icon.settings.update"),
@@ -1016,6 +1020,33 @@ class WSGateway:
                 user_id=str(d.get("uid") or d.get("targetUid") or ""),
             )
             self.publish("event", item)
+            return res
+
+        if op == "user.search":
+            return await loop.run_in_executor(None, ws_handlers.handle_user_search, self, d)
+
+        if op == "user.friends.sync":
+            res = await loop.run_in_executor(None, ws_handlers.handle_user_friends_sync, self, d)
+            ws_store.record(direction="ws", kind="friends.sync", text=f"n={res.get('friends_count')}")
+            return res
+
+        if op == "checkin.config.get":
+            return await loop.run_in_executor(None, ws_handlers.handle_checkin_config_get, self, d)
+
+        if op == "checkin.config.update":
+            res = await loop.run_in_executor(None, ws_handlers.handle_checkin_config_update, self, d)
+            ws_store.record(direction="ws", kind="checkin.cfg", text=f"en={res.get('enabled')} tok={res.get('has_token')}")
+            return res
+
+        if op == "checkin.test":
+            return await loop.run_in_executor(None, ws_handlers.handle_checkin_test, self, d)
+
+        if op == "checkin.users.list":
+            return await loop.run_in_executor(None, ws_handlers.handle_checkin_users_list, self, d)
+
+        if op == "checkin.users.manage":
+            res = await loop.run_in_executor(None, ws_handlers.handle_checkin_users_manage, self, d)
+            ws_store.record(direction="ws", kind=f"dd.{d.get('action','')}"[:24], user_id=str(d.get("zalo_uid") or ""))
             return res
 
         if op == "adv.get":

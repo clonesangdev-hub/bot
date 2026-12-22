@@ -436,6 +436,34 @@ def _turso_sync_groups_cache(uid: str, groups_out: List[Dict[str, Any]]) -> None
         pass
 
 
+def _turso_sync_members_cache(uid: str, members_map: Dict[str, Dict[str, str]]) -> None:
+    safe = _safe_id(uid)
+    if not safe or not isinstance(members_map, dict):
+        return
+    compact: Dict[str, Dict[str, str]] = {}
+    for muid, prof in members_map.items():
+        if not isinstance(prof, dict):
+            continue
+        name = str(prof.get("name") or "").strip()
+        if not name:
+            continue
+        compact[str(muid)] = {
+            "uid": str(muid),
+            "name": name[:80],
+            "avatar": str(prof.get("avatar") or "")[:300],
+        }
+        if len(compact) >= 600:
+            break
+    if not compact:
+        return
+    try:
+        from .turso_store import turso_store
+        if not turso_store.is_restoring():
+            turso_store.set_debounced(f"members_cache:{safe}", compact, delay=3.0)
+    except Exception:
+        pass
+
+
 def _load_members_map(uid: str) -> Dict[str, Dict[str, str]]:
     if not uid:
         return {}
@@ -1347,6 +1375,7 @@ def handle_group_members_sync(hub, d: dict) -> Dict[str, Any]:
             continue
 
     save_json(_members_cache_path(uid), members_map)
+    _turso_sync_members_cache(uid, members_map)
     remaining_missing = max(0, len(missing) - len(to_fetch))
     result: Dict[str, Any] = {
         "group_id": gid,
@@ -2384,3 +2413,377 @@ def handle_account_settings_copy(hub, d: dict) -> Dict[str, Any]:
         copied_keys.append("adv")
 
     return {"copied": True, "from_author_id": src_uid, "to_author_id": dst_uid, "keys": copied_keys}
+
+
+# --- User Name Search, Friend Sync & Web Check-in (sangdev.online) APIs ---
+
+def handle_user_friends_sync(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    client = _resolve_client_for_uid(hub, uid)
+    if client is None:
+        raise ValueError("Chưa có bot nào đang hoạt động để đồng bộ bạn bè")
+    if not uid:
+        uid = str(getattr(client, "uid", "") or "")
+    friends = client.fetchAllFriends() or []
+    members_map = _load_members_map(uid)
+    synced = 0
+    for fr in friends:
+        if not isinstance(fr, dict):
+            fr = getattr(fr, "__dict__", {}) or {}
+        fuid = str(fr.get("userId") or fr.get("uid") or fr.get("id") or "").strip()
+        if not fuid:
+            continue
+        fname = str(fr.get("displayName") or fr.get("zaloName") or "").strip()
+        favt = str(fr.get("avatar") or "").strip()
+        if fname or favt:
+            old = members_map.get(fuid) or {}
+            members_map[fuid] = {
+                "uid": fuid,
+                "name": fname or old.get("name") or "",
+                "avatar": favt or old.get("avatar") or "",
+            }
+            synced += 1
+    save_json(_members_cache_path(uid), members_map)
+    _turso_sync_members_cache(uid, members_map)
+    return {"author_id": uid, "friends_count": synced, "total_cached": len(members_map)}
+
+
+def handle_user_search(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    q_raw = str(d.get("q") or "").strip()
+    q_norm = _strip_vn_accents(q_raw)
+    gid_filter = str(d.get("groupId") or "").strip()
+    limit = max(1, min(100, int(d.get("limit", 30) or 30)))
+
+    settings = read_settings(uid) if uid else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    admin_set = {str(x) for x in settings.get("adminBot", []) if x}
+    high_set = {str(x) for x in settings.get("highAdmin", []) if x}
+    dev_set = {str(x) for x in settings.get("developerAdmin", []) if x}
+    block_set = {str(x) for x in settings.get("botBlocked", []) if x}
+    dc_set = {str(x) for x in settings.get("dontCare", []) if x}
+    acl_map = settings.get("acl") if isinstance(settings.get("acl"), dict) else {}
+    bypass_set = {str(k) for k, v in acl_map.items() if isinstance(v, list) and "bypass" in v}
+
+    users: Dict[str, Dict[str, Any]] = {}
+
+    def _ensure(muid: str) -> Dict[str, Any]:
+        s = str(muid).strip()
+        if s not in users:
+            users[s] = {"uid": s, "name": "", "avatar": "", "groups": [], "webId": None, "webName": ""}
+        return users[s]
+
+    # 1. members_cache_{uid}.json
+    for muid, prof in _load_members_map(uid).items():
+        u = _ensure(muid)
+        if prof.get("name"):
+            u["name"] = prof["name"]
+        if prof.get("avatar"):
+            u["avatar"] = prof["avatar"]
+
+    # 2. Live client._userName_cache
+    client = _resolve_client_for_uid(hub, uid)
+    ucache = getattr(client, "_userName_cache", None) if client is not None else None
+    if isinstance(ucache, dict):
+        for muid, entry in list(ucache.items()):
+            val = entry[0] if isinstance(entry, tuple) else entry
+            if val and str(val) not in ("Null", "Người dùng không xác định"):
+                u = _ensure(str(muid))
+                if not u["name"]:
+                    u["name"] = str(val)
+
+    # 3. groups_cache_{uid}.json -> map uid -> group names
+    cached_groups = load_json(_groups_cache_path(uid), []) if uid else []
+    allowed_uids_in_grp = None
+    if isinstance(cached_groups, list):
+        for g in cached_groups:
+            if not isinstance(g, dict):
+                continue
+            gid = str(g.get("id") or "")
+            gname = str(g.get("name") or "")
+            mems = [str(x) for x in (g.get("memberUids") or []) if x]
+            for extra_k in (g.get("creatorId"), *(g.get("adminIds") or [])):
+                if extra_k and str(extra_k) not in mems:
+                    mems.append(str(extra_k))
+            if gid_filter and gid == gid_filter:
+                allowed_uids_in_grp = set(mems)
+            for muid in mems:
+                u = _ensure(muid)
+                if gname and gname not in u["groups"] and len(u["groups"]) < 4:
+                    u["groups"].append(gname)
+
+    # 4. web_checkin_users.json links (adds linked web names!)
+    dd_users = load_json(os.path.join(_data_dir(), "web_checkin_users.json"), {})
+    if isinstance(dd_users, dict) and isinstance(dd_users.get("links"), dict):
+        for z_uid, info in dd_users["links"].items():
+            if not isinstance(info, dict):
+                continue
+            u = _ensure(str(z_uid))
+            u["webId"] = info.get("web_id")
+            u["webName"] = str(info.get("web_name") or "")
+            if not u["name"] and u["webName"]:
+                u["name"] = u["webName"]
+
+    # 5. Ensure all role/ACL UIDs exist even if not in member cache
+    for r_uid in (admin_set | high_set | dev_set | block_set | dc_set | bypass_set):
+        _ensure(r_uid)
+
+    rows: List[Dict[str, Any]] = []
+    for muid, u in users.items():
+        if allowed_uids_in_grp is not None and muid not in allowed_uids_in_grp:
+            continue
+        is_admin = muid in admin_set
+        is_high = muid in high_set
+        is_dev = muid in dev_set
+        is_blocked = muid in block_set
+        is_dc = muid in dc_set
+        has_bypass = muid in bypass_set
+        if q_norm:
+            hay = " ".join([
+                _strip_vn_accents(u["name"]),
+                muid.lower(),
+                _strip_vn_accents(u["webName"]),
+                " ".join(_strip_vn_accents(gn) for gn in u["groups"]),
+            ])
+            if q_norm not in hay:
+                continue
+        rows.append({
+            "uid": muid,
+            "name": u["name"] or f"User {muid[-6:]}",
+            "hasRealName": bool(u["name"]),
+            "avatar": u["avatar"],
+            "groups": u["groups"],
+            "webId": u["webId"],
+            "webName": u["webName"],
+            "isAdmin": is_admin,
+            "isHighAdmin": is_high,
+            "isDev": is_dev,
+            "isBlocked": is_blocked,
+            "isDontCare": is_dc,
+            "hasBypass": has_bypass,
+        })
+
+    rows.sort(key=lambda r: (
+        -(10 if r["isDev"] else 0) - (8 if r["isHighAdmin"] else 0) - (6 if r["isAdmin"] else 0) - (4 if r["hasBypass"] else 0) - (2 if r["hasRealName"] else 0),
+        r["name"].lower(),
+    ))
+    return {"author_id": uid, "q": q_raw, "total": len(rows), "users": rows[:limit]}
+
+
+def _mask_token(tok: str) -> str:
+    s = str(tok or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 10:
+        return s[:2] + "..." + s[-2:]
+    return s[:6] + "..." + s[-4:]
+
+
+def _vn_today_str() -> str:
+    from datetime import datetime, timedelta, timezone
+    return datetime.now(timezone(timedelta(hours=7))).strftime("%Y-%m-%d")
+
+
+def _checkin_cfg_path() -> str:
+    return os.path.join(_data_dir(), "web_checkin_config.json")
+
+
+def _checkin_users_path() -> str:
+    return os.path.join(_data_dir(), "web_checkin_users.json")
+
+
+def _load_checkin_cfg_raw() -> Dict[str, Any]:
+    default = {
+        "enabled": True,
+        "daily_limit": 1,
+        "api_base": "https://sangdev.online",
+        "auth_token": "",
+        "fixed_amount": None,
+        "streak_rewards": [1000, 1500, 2000, 2500, 3000, 4000, 5000],
+        "description_template": "Điểm danh Zalo (Ngày {day})",
+        "verify_user_on_link": True,
+        "timeout_seconds": 15,
+    }
+    raw = load_json(_checkin_cfg_path(), {})
+    if isinstance(raw, dict):
+        default.update(raw)
+    default["daily_limit"] = 1
+    return default
+
+
+def handle_checkin_config_get(hub, d: dict) -> Dict[str, Any]:
+    cfg = _load_checkin_cfg_raw()
+    file_tok = str(cfg.get("auth_token") or "").strip()
+    env_tok = str(os.environ.get("WEB_CHECKIN_TOKEN", "") or "").strip()
+    eff_tok = file_tok or env_tok
+    source = "config" if file_tok else ("env" if env_tok else "none")
+    users = load_json(_checkin_users_path(), {"links": {}, "zalo_checkins": {}, "web_checkins": {}})
+    if not isinstance(users, dict):
+        users = {}
+    links = users.get("links") if isinstance(users.get("links"), dict) else {}
+    w_ck = users.get("web_checkins") if isinstance(users.get("web_checkins"), dict) else {}
+    today = _vn_today_str()
+    today_count = sum(1 for v in w_ck.values() if isinstance(v, dict) and v.get("last_date") == today)
+    return {
+        "enabled": bool(cfg.get("enabled", True)),
+        "daily_limit": 1,
+        "api_base": str(cfg.get("api_base") or "https://sangdev.online").rstrip("/"),
+        "has_token": bool(eff_tok),
+        "token_source": source,
+        "token_preview": _mask_token(eff_tok),
+        "fixed_amount": cfg.get("fixed_amount"),
+        "streak_rewards": list(cfg.get("streak_rewards") or [1000, 1500, 2000, 2500, 3000, 4000, 5000]),
+        "description_template": str(cfg.get("description_template") or "Điểm danh Zalo (Ngày {day})"),
+        "verify_user_on_link": bool(cfg.get("verify_user_on_link", True)),
+        "timeout_seconds": int(cfg.get("timeout_seconds") or 15),
+        "linked_count": len(links),
+        "today_count": today_count,
+        "today_vn": today,
+    }
+
+
+def handle_checkin_config_update(hub, d: dict) -> Dict[str, Any]:
+    cfg = _load_checkin_cfg_raw()
+    if isinstance(d.get("enabled"), bool):
+        cfg["enabled"] = d["enabled"]
+    if isinstance(d.get("api_base"), str) and d["api_base"].strip():
+        ab = d["api_base"].strip().rstrip("/")
+        if not ab.startswith(("https://", "http://")):
+            raise ValueError("api_base phải bắt đầu bằng https:// hoặc http://")
+        cfg["api_base"] = ab
+    if d.get("clear_token") is True:
+        cfg["auth_token"] = ""
+    elif isinstance(d.get("auth_token"), str) and d["auth_token"].strip():
+        cfg["auth_token"] = d["auth_token"].strip()
+    if "fixed_amount" in d:
+        fa = d["fixed_amount"]
+        if fa is None or str(fa).strip() == "" or str(fa).strip().lower() in ("streak", "none", "null", "0"):
+            cfg["fixed_amount"] = None
+        else:
+            val = int(fa)
+            if val <= 0:
+                raise ValueError("fixed_amount phải là số nguyên dương")
+            cfg["fixed_amount"] = val
+    if "streak_rewards" in d:
+        raw_sr = d["streak_rewards"]
+        if isinstance(raw_sr, str):
+            parts = [p.strip() for p in re.split(r"[,;\s]+", raw_sr) if p.strip()]
+        elif isinstance(raw_sr, list):
+            parts = raw_sr
+        else:
+            parts = []
+        rewards = [int(x) for x in parts if str(x).strip().isdigit() and int(x) > 0][:7]
+        if rewards:
+            cfg["streak_rewards"] = rewards
+    if isinstance(d.get("description_template"), str) and d["description_template"].strip():
+        cfg["description_template"] = d["description_template"].strip()[:160]
+    if isinstance(d.get("verify_user_on_link"), bool):
+        cfg["verify_user_on_link"] = d["verify_user_on_link"]
+    if d.get("timeout_seconds") is not None:
+        cfg["timeout_seconds"] = max(5, min(45, int(d["timeout_seconds"])))
+    cfg["daily_limit"] = 1
+
+    save_json(_checkin_cfg_path(), cfg)
+    try:
+        from .turso_store import turso_store
+        turso_store.set_sync("cfg:web_checkin_config.json", cfg)
+    except Exception:
+        pass
+    return handle_checkin_config_get(hub, d)
+
+
+def handle_checkin_test(hub, d: dict) -> Dict[str, Any]:
+    from src.command.chat_bot import diemdanh as dd_mod
+    cfg = _load_checkin_cfg_raw()
+    web_id = max(1, int(d.get("web_id", 1) or 1))
+    ok, user, err = dd_mod._inspect_web_user(cfg, web_id)
+    if not ok:
+        return {"ok": False, "web_id": web_id, "error": err}
+    return {
+        "ok": True,
+        "web_id": web_id,
+        "user": {
+            "id": user.get("id", web_id),
+            "full_name": user.get("full_name"),
+            "balance": user.get("balance"),
+            "role": user.get("role"),
+            "status": user.get("status"),
+        },
+    }
+
+
+def handle_checkin_users_list(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    q_norm = _strip_vn_accents(d.get("q") or "").strip()
+    users = load_json(_checkin_users_path(), {"links": {}, "zalo_checkins": {}, "web_checkins": {}})
+    if not isinstance(users, dict):
+        users = {}
+    links = users.get("links") if isinstance(users.get("links"), dict) else {}
+    z_ck = users.get("zalo_checkins") if isinstance(users.get("zalo_checkins"), dict) else {}
+    w_ck = users.get("web_checkins") if isinstance(users.get("web_checkins"), dict) else {}
+    members_map = _load_members_map(uid)
+    today = _vn_today_str()
+
+    all_z_uids = list(dict.fromkeys(list(links.keys()) + list(z_ck.keys())))
+    rows: List[Dict[str, Any]] = []
+    for z_uid in all_z_uids:
+        lk = links.get(z_uid) if isinstance(links.get(z_uid), dict) else {}
+        zc = z_ck.get(z_uid) if isinstance(z_ck.get(z_uid), dict) else {}
+        wid = lk.get("web_id") or zc.get("last_web_id")
+        wc = w_ck.get(str(wid)) if (wid is not None and isinstance(w_ck.get(str(wid)), dict)) else {}
+        z_name = (members_map.get(str(z_uid)) or {}).get("name") or ""
+        w_name = str(lk.get("web_name") or "")
+        checked_today = (zc.get("last_date") == today) or (wc.get("last_date") == today)
+        if q_norm:
+            hay = " ".join([_strip_vn_accents(z_name), str(z_uid), _strip_vn_accents(w_name), str(wid or "")])
+            if q_norm not in hay:
+                continue
+        rows.append({
+            "zalo_uid": str(z_uid),
+            "zalo_name": z_name or f"User {str(z_uid)[-6:]}",
+            "web_id": wid,
+            "web_name": w_name,
+            "linked_at": str(lk.get("linked_at") or ""),
+            "checked_today": checked_today,
+            "last_date": str(zc.get("last_date") or wc.get("last_date") or ""),
+            "streak": int(wc.get("streak", 0) or 0),
+            "total_days": int(wc.get("total_days") or zc.get("total_days") or 0),
+            "total_earned": int(wc.get("total_earned") or zc.get("total_earned") or 0),
+        })
+    rows.sort(key=lambda r: (-(1 if r["checked_today"] else 0), -r["total_days"], r["zalo_name"].lower()))
+    return {"today_vn": today, "total": len(rows), "users": rows}
+
+
+def handle_checkin_users_manage(hub, d: dict) -> Dict[str, Any]:
+    action = str(d.get("action") or "").strip().lower()
+    z_uid = str(d.get("zalo_uid") or d.get("uid") or "").strip()
+    wid = str(d.get("web_id") or "").strip()
+    users = load_json(_checkin_users_path(), {"links": {}, "zalo_checkins": {}, "web_checkins": {}})
+    for k in ("links", "zalo_checkins", "web_checkins"):
+        if not isinstance(users.get(k), dict):
+            users[k] = {}
+
+    if action == "unlink":
+        if not z_uid:
+            raise ValueError("Thiếu zalo_uid")
+        users["links"].pop(z_uid, None)
+    elif action == "reset_today":
+        if not z_uid and not wid:
+            raise ValueError("Thiếu zalo_uid hoặc web_id")
+        if z_uid and isinstance(users["zalo_checkins"].get(z_uid), dict):
+            users["zalo_checkins"][z_uid]["last_date"] = ""
+            if not wid:
+                wid = str(users["zalo_checkins"][z_uid].get("last_web_id") or (users["links"].get(z_uid) or {}).get("web_id") or "")
+        if wid and isinstance(users["web_checkins"].get(wid), dict):
+            users["web_checkins"][wid]["last_date"] = ""
+    else:
+        raise ValueError(f"action không hợp lệ: {action}")
+
+    save_json(_checkin_users_path(), users)
+    try:
+        from .turso_store import turso_store
+        turso_store.set_sync("cfg:web_checkin_users.json", users)
+    except Exception:
+        pass
+    return {"ok": True, "action": action, "zalo_uid": z_uid, "web_id": wid}
