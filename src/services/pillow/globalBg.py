@@ -15,11 +15,34 @@ _CACHE_MAX = 32
 _BG_CACHE: "OrderedDict[tuple, Image.Image]" = OrderedDict()
 
 
-def get_global_bg_path() -> str:
-    """Return active global background path if file exists, else empty string."""
+def _safe_uid(uid: str) -> str:
+    s = str(uid or "").strip()
+    return "".join(ch for ch in s if ch.isalnum() or ch in ("_", "-"))[:64]
+
+
+def bot_bg_file_path(uid: str) -> str:
+    """Return target file path for a specific Zalo account's background image."""
+    safe = _safe_uid(uid)
+    if not safe:
+        return GLOBAL_BG_PATH
+    return str(_PROJECT_ROOT / "data" / "assets" / f"bg_{safe}.jpg")
+
+
+def get_bot_bg_path(uid: str = "") -> str:
+    """Return active background path for a specific Zalo account (fallback to global)."""
+    safe = _safe_uid(uid)
+    if safe:
+        p = str(_PROJECT_ROOT / "data" / "assets" / f"bg_{safe}.jpg")
+        if os.path.isfile(p):
+            return p
     if os.path.isfile(GLOBAL_BG_PATH):
         return GLOBAL_BG_PATH
     return ""
+
+
+def get_global_bg_path(uid: str = "") -> str:
+    """Return active global background path (or account-specific if uid given) if exists."""
+    return get_bot_bg_path(uid)
 
 
 def clear_global_bg_cache() -> None:
@@ -36,8 +59,9 @@ def make_global_bg_canvas(
     accent_alpha: int = 20,
     vignette: bool = True,
     bg_path: str = "",
+    uid: str = "",
 ) -> Optional[Image.Image]:
-    """Build a cover-cropped, softly blurred, dark-scrimmed RGBA canvas from global bg.
+    """Build a cover-cropped, softly blurred, dark-scrimmed RGBA canvas from global/account bg.
 
     Returns a copy of the cached RGBA Image, or None if no background file is available.
     """
@@ -46,7 +70,7 @@ def make_global_bg_canvas(
     if w <= 0 or h <= 0:
         return None
 
-    effective = str(bg_path) if (bg_path and os.path.isfile(str(bg_path))) else get_global_bg_path()
+    effective = str(bg_path) if (bg_path and os.path.isfile(str(bg_path))) else get_bot_bg_path(uid)
     if not effective:
         return None
 

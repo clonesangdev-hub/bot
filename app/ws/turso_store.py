@@ -415,6 +415,34 @@ class TursoStore:
                 _atomic_write_json(dst, val)
                 summary["restored"] += 1
                 summary["keys"].append(k)
+
+            # 6. Per-account ADV bundles: adv:<uid> -> <base_dir>/adv/adv_<uid>.json
+            adv_dir = os.path.join(base_dir, "adv")
+            for k, val in remote.items():
+                if not k.startswith("adv:") or not isinstance(val, dict):
+                    continue
+                uid = k[len("adv:"):].strip()
+                if not uid or "/" in uid or "\\" in uid or ".." in uid:
+                    continue
+                dst = os.path.join(adv_dir, f"adv_{uid}.json")
+                _atomic_write_json(dst, val)
+                summary["restored"] += 1
+                summary["keys"].append(k)
+
+            # 7. Per-account group caches: groups_cache:<uid> -> <base_dir>/groups_cache_<uid>.json
+            for k, val in remote.items():
+                if not k.startswith("groups_cache:") or not isinstance(val, list):
+                    continue
+                uid = k[len("groups_cache:"):].strip()
+                if not uid or "/" in uid or "\\" in uid or ".." in uid:
+                    continue
+                dst = os.path.join(base_dir, f"groups_cache_{uid}.json")
+                local_gc = _read_json_safe(dst)
+                local_len = len(local_gc) if isinstance(local_gc, list) else 0
+                if not local_gc or len(val) >= local_len:
+                    _atomic_write_json(dst, val)
+                    summary["restored"] += 1
+                    summary["keys"].append(k)
         finally:
             self._restoring = False
 

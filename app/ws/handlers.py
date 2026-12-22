@@ -12,12 +12,17 @@ import requests
 from PIL import Image
 
 from src.services.utils.jsonio import load_json, read_settings, save_json, update_settings
-from src.services.pillow.globalBg import GLOBAL_BG_PATH, clear_global_bg_cache, get_global_bg_path
+from src.services.pillow.globalBg import (
+    GLOBAL_BG_PATH,
+    bot_bg_file_path,
+    clear_global_bg_cache,
+    get_global_bg_path,
+)
 from src.services.data import chatCounter
 
 EVENT_KEYS = (
     "welcomeOn", "leaveOn", "kickOn", "blockOn",
-    "adminOn", "settingOn", "updateOn", "newLinkOn",
+    "adminOn", "settingOn", "updateOn", "newLinkOn", "joinRequestOn",
 )
 
 ANTI_LIST_KEYS = (
@@ -254,51 +259,143 @@ def _resolve_client_for_uid(hub, uid: str):
     return hub._resolve_client(None)
 
 
-def _read_adv_data() -> Dict[str, Any]:
-    cfg_p, st_p, dis_p, card_p = _adv_paths()
-    allow_p = _adv_allow_path()
+def _safe_id(val: Any) -> str:
+    s = str(val or "").strip()
+    return "".join(ch for ch in s if ch.isalnum() or ch in ("_", "-"))[:64]
+
+
+def _adv_bundle_path(uid: str = "") -> str:
+    safe = _safe_id(uid)
+    base = _data_dir()
+    if not safe:
+        return os.path.join(base, "adv", "adv_default.json")
+    return os.path.join(base, "adv", f"adv_{safe}.json")
+
+
+def _normalize_adv_bundle(raw: Any) -> Dict[str, Any]:
+    out: Dict[str, Any] = {
+        "on": False,
+        "text_enabled": True,
+        "interval_min": 60,
+        "last_adv_time": 0,
+        "content": "",
+        "mode": "blacklist",
+        "allowGroups": [],
+        "disableGroups": [],
+        "card": {"enabled": False, "user_id": "", "phone": "", "message": ""},
+    }
+    if not isinstance(raw, dict):
+        return out
+    out["on"] = bool(raw.get("on", False))
+    out["text_enabled"] = bool(raw.get("text_enabled", True))
+    try:
+        out["interval_min"] = max(5, min(1440, int(raw.get("interval_min", 60) or 60)))
+    except Exception:
+        out["interval_min"] = 60
+    try:
+        out["last_adv_time"] = int(raw.get("last_adv_time", 0) or 0)
+    except Exception:
+        out["last_adv_time"] = 0
+    out["content"] = str(raw.get("content") or "")[:4000]
+    out["mode"] = "allow" if raw.get("mode") == "allow" else "blacklist"
+    allow_raw = raw.get("allowGroups") if isinstance(raw.get("allowGroups"), list) else []
+    dis_raw = raw.get("disableGroups") if isinstance(raw.get("disableGroups"), list) else []
+    out["allowGroups"] = list(dict.fromkeys(str(x).strip() for x in allow_raw if str(x).strip()))
+    out["disableGroups"] = list(dict.fromkeys(str(x).strip() for x in dis_raw if str(x).strip()))
+    c = raw.get("card") if isinstance(raw.get("card"), dict) else {}
+    out["card"] = {
+        "enabled": bool(c.get("enabled", False)),
+        "user_id": str(c.get("user_id") or "").strip(),
+        "phone": str(c.get("phone") or "").strip(),
+        "message": str(c.get("message") or "")[:1000],
+    }
+    return out
+
+
+def _read_adv_data(uid: str = "") -> Dict[str, Any]:
+    safe = _safe_id(uid)
+    bundle_p = _adv_bundle_path(safe)
     with _ADV_LOCK:
+        if os.path.isfile(bundle_p):
+            raw = load_json(bundle_p, {})
+            out = _normalize_adv_bundle(raw)
+            out["author_id"] = safe
+            return out
+        # Legacy fallback (read-only) when per-account ADV file has not been saved yet.
+        cfg_p, st_p, dis_p, card_p = _adv_paths()
+        allow_p = _adv_allow_path()
         cfg = load_json(cfg_p, {})
         st = load_json(st_p, dict(_DEFAULT_ADV_STATUS))
         dis = load_json(dis_p, [])
         card = load_json(card_p, dict(_DEFAULT_ADV_CARD))
         allow_cfg = load_json(allow_p, {})
-    if not isinstance(cfg, dict):
-        cfg = {}
-    if not isinstance(st, dict):
-        st = dict(_DEFAULT_ADV_STATUS)
-    if not isinstance(dis, list):
-        dis = []
-    if not isinstance(card, dict):
-        card = dict(_DEFAULT_ADV_CARD)
-    if not isinstance(allow_cfg, dict):
-        allow_cfg = {}
-    mode = "allow" if allow_cfg.get("mode") == "allow" else "blacklist"
-    allow_groups = list(dict.fromkeys(str(x).strip() for x in (allow_cfg.get("groups") or []) if str(x).strip()))
-    return {
-        "on": bool(st.get("on", False)),
-        "text_enabled": bool(st.get("text_enabled", True)),
-        "interval_min": max(5, min(1440, int(st.get("interval_min", 60) or 60))),
-        "last_adv_time": int(st.get("last_adv_time", 0) or 0),
-        "content": str(cfg.get("content") or ""),
-        "mode": mode,
-        "allowGroups": allow_groups,
-        "disableGroups": [str(x) for x in dis if x],
-        "card": {
-            "enabled": bool(card.get("enabled", False)),
-            "user_id": str(card.get("user_id") or ""),
-            "phone": str(card.get("phone") or ""),
-            "message": str(card.get("message") or ""),
-        },
-    }
+    out = _normalize_adv_bundle({
+        "on": bool(st.get("on", False)) if isinstance(st, dict) else False,
+        "text_enabled": bool(st.get("text_enabled", True)) if isinstance(st, dict) else True,
+        "interval_min": st.get("interval_min", 60) if isinstance(st, dict) else 60,
+        "last_adv_time": st.get("last_adv_time", 0) if isinstance(st, dict) else 0,
+        "content": cfg.get("content", "") if isinstance(cfg, dict) else "",
+        "mode": allow_cfg.get("mode", "blacklist") if isinstance(allow_cfg, dict) else "blacklist",
+        "allowGroups": allow_cfg.get("groups", []) if isinstance(allow_cfg, dict) else [],
+        "disableGroups": dis if isinstance(dis, list) else [],
+        "card": card if isinstance(card, dict) else {},
+    })
+    out["author_id"] = safe
+    return out
 
 
-def _bg_info(include_preview: bool = False) -> Dict[str, Any]:
-    bg_path = get_global_bg_path()
+def _write_adv_data(uid: str, bundle: dict) -> Dict[str, Any]:
+    safe = _safe_id(uid)
+    clean = _normalize_adv_bundle(bundle)
+    bundle_p = _adv_bundle_path(safe)
+    with _ADV_LOCK:
+        save_json(bundle_p, clean)
+    if safe:
+        try:
+            from .turso_store import turso_store
+            if not turso_store.is_restoring():
+                turso_store.set_debounced(f"adv:{safe}", clean, delay=2.0)
+        except Exception:
+            pass
+    out = dict(clean)
+    out["author_id"] = safe
+    return out
+
+
+def _bg_info(uid: str = "", scope: str = "auto", include_preview: bool = False) -> Dict[str, Any]:
+    safe = _safe_id(uid)
+    acc_path = bot_bg_file_path(safe) if safe else ""
+    has_acc = bool(safe and acc_path and os.path.isfile(acc_path))
+    has_global = bool(os.path.isfile(GLOBAL_BG_PATH))
+    if scope == "global":
+        bg_path = GLOBAL_BG_PATH if has_global else ""
+        used_scope = "global" if has_global else "default"
+        preview_url = "/bg/preview" if has_global else ""
+    elif scope == "account":
+        bg_path = acc_path if has_acc else ""
+        used_scope = "account" if has_acc else "default"
+        preview_url = f"/bg/preview?uid={safe}" if has_acc else ""
+    else:
+        if has_acc:
+            bg_path = acc_path
+            used_scope = "account"
+            preview_url = f"/bg/preview?uid={safe}"
+        elif has_global:
+            bg_path = GLOBAL_BG_PATH
+            used_scope = "global"
+            preview_url = "/bg/preview"
+        else:
+            bg_path = ""
+            used_scope = "default"
+            preview_url = ""
     info: Dict[str, Any] = {
+        "author_id": safe,
+        "scope": used_scope,
         "has_custom_bg": bool(bg_path),
-        "bg_mode": "custom" if bg_path else "default",
-        "preview_url": "/bg/preview" if bg_path else "",
+        "has_account_bg": has_acc,
+        "has_global_bg": has_global,
+        "bg_mode": used_scope,
+        "preview_url": preview_url,
         "width": 0,
         "height": 0,
         "bytes": 0,
@@ -314,6 +411,29 @@ def _bg_info(include_preview: bool = False) -> Dict[str, Any]:
         except Exception:
             pass
     return info
+
+
+def _turso_sync_groups_cache(uid: str, groups_out: List[Dict[str, Any]]) -> None:
+    safe = _safe_id(uid)
+    if not safe or not isinstance(groups_out, list):
+        return
+    compact = [
+        {
+            "id": str(g.get("id") or ""),
+            "name": str(g.get("name") or ""),
+            "totalMember": int(g.get("totalMember") or 0),
+            "creatorId": str(g.get("creatorId") or ""),
+            "adminIds": [str(x) for x in (g.get("adminIds") or []) if x],
+        }
+        for g in groups_out
+        if isinstance(g, dict) and g.get("id")
+    ]
+    try:
+        from .turso_store import turso_store
+        if not turso_store.is_restoring():
+            turso_store.set_debounced(f"groups_cache:{safe}", compact, delay=2.5)
+    except Exception:
+        pass
 
 
 def _load_members_map(uid: str) -> Dict[str, Dict[str, str]]:
@@ -457,7 +577,7 @@ def handle_bot_dashboard(hub, d: dict) -> Dict[str, Any]:
         except Exception:
             pass
 
-    bg = _bg_info(include_preview=False)
+    bg = _bg_info(uid=uid, include_preview=False)
     is_main = bool(entry.get("is_main_bot")) if entry else False
     live_client = login_data.get_client_by_id("main" if is_main else uid) if uid else None
     if live_client is None and uid:
@@ -483,7 +603,7 @@ def handle_bot_dashboard(hub, d: dict) -> Dict[str, Any]:
             "bg": bg,
         },
         "groups": groups,
-        "adv": _read_adv_data(),
+        "adv": _read_adv_data(uid),
         "globalSettings": _build_global_settings_dict(settings),
         "stats": {
             "totalGroups": len(groups),
@@ -823,7 +943,8 @@ def handle_user_role_action(hub, d: dict) -> Dict[str, Any]:
 
 
 def handle_adv_get(hub, d: dict) -> Dict[str, Any]:
-    return _read_adv_data()
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    return _read_adv_data(uid)
 
 
 def _ensure_adv_scheduler(client) -> None:
@@ -839,7 +960,7 @@ def _ensure_adv_scheduler(client) -> None:
 
 def handle_adv_groups_list(hub, d: dict) -> Dict[str, Any]:
     _, uid = _resolve_bot_entry_and_uid(hub, d)
-    adv = _read_adv_data()
+    adv = _read_adv_data(uid)
     mode = adv["mode"]
     allow_set = set(adv["allowGroups"])
     disable_set = set(adv["disableGroups"])
@@ -868,6 +989,7 @@ def handle_adv_groups_list(hub, d: dict) -> Dict[str, Any]:
         })
 
     return {
+        "author_id": uid,
         "mode": mode,
         "allowGroups": adv["allowGroups"],
         "disableGroups": adv["disableGroups"],
@@ -879,111 +1001,86 @@ def handle_adv_groups_list(hub, d: dict) -> Dict[str, Any]:
 
 def handle_adv_groups_update(hub, d: dict) -> Dict[str, Any]:
     _, uid = _resolve_bot_entry_and_uid(hub, d)
-    _, _, dis_p, _ = _adv_paths()
-    allow_p = _adv_allow_path()
+    bundle = _read_adv_data(uid)
+    mode = bundle["mode"]
+    allow_list = list(bundle["allowGroups"])
+    dis_list = list(bundle["disableGroups"])
 
-    with _ADV_LOCK:
-        dis_raw = load_json(dis_p, [])
-        dis_list = list(dict.fromkeys(str(x).strip() for x in (dis_raw if isinstance(dis_raw, list) else []) if str(x).strip()))
-        allow_cfg = load_json(allow_p, {})
-        if not isinstance(allow_cfg, dict):
-            allow_cfg = {}
-        mode = "allow" if allow_cfg.get("mode") == "allow" else "blacklist"
-        allow_list = list(dict.fromkeys(str(x).strip() for x in (allow_cfg.get("groups") or []) if str(x).strip()))
+    if d.get("selectAll") is True:
+        mode = "blacklist"
+        dis_list = []
+        allow_list = []
+    elif d.get("clearAll") is True:
+        mode = "allow"
+        allow_list = []
+    else:
+        if d.get("mode") in ("allow", "blacklist"):
+            mode = str(d["mode"])
+        if "allowGroups" in d and isinstance(d.get("allowGroups"), list):
+            allow_list = list(dict.fromkeys(str(x).strip() for x in d["allowGroups"] if str(x).strip()))
+            if d.get("mode") not in ("allow", "blacklist"):
+                mode = "allow"
+        if "disableGroups" in d and isinstance(d.get("disableGroups"), list):
+            dis_list = list(dict.fromkeys(str(x).strip() for x in d["disableGroups"] if str(x).strip()))
+        if d.get("groupId") is not None and isinstance(d.get("allowed"), bool):
+            gid = str(d.get("groupId") or "").strip()
+            want = bool(d["allowed"])
+            if gid:
+                if mode == "allow":
+                    allow_list = _set_list_item(allow_list, gid, want)
+                    if want:
+                        dis_list = _set_list_item(dis_list, gid, False)
+                else:
+                    dis_list = _set_list_item(dis_list, gid, not want)
 
-        if d.get("selectAll") is True:
-            mode = "blacklist"
-            dis_list = []
-            allow_list = []
-        elif d.get("clearAll") is True:
-            mode = "allow"
-            allow_list = []
-        else:
-            if d.get("mode") in ("allow", "blacklist"):
-                mode = str(d["mode"])
-            if "allowGroups" in d and isinstance(d.get("allowGroups"), list):
-                allow_list = list(dict.fromkeys(str(x).strip() for x in d["allowGroups"] if str(x).strip()))
-                if d.get("mode") not in ("allow", "blacklist"):
-                    mode = "allow"
-            if "disableGroups" in d and isinstance(d.get("disableGroups"), list):
-                dis_list = list(dict.fromkeys(str(x).strip() for x in d["disableGroups"] if str(x).strip()))
-            if d.get("groupId") is not None and isinstance(d.get("allowed"), bool):
-                gid = str(d.get("groupId") or "").strip()
-                want = bool(d["allowed"])
-                if gid:
-                    if mode == "allow":
-                        allow_list = _set_list_item(allow_list, gid, want)
-                        if want:
-                            dis_list = _set_list_item(dis_list, gid, False)
-                    else:
-                        dis_list = _set_list_item(dis_list, gid, not want)
-
-        save_json(dis_p, dis_list)
-        save_json(allow_p, {"mode": mode, "groups": allow_list})
-
+    bundle["mode"] = mode
+    bundle["allowGroups"] = allow_list
+    bundle["disableGroups"] = dis_list
+    _write_adv_data(uid, bundle)
     return handle_adv_groups_list(hub, {"author_id": uid})
 
 
 def handle_adv_update(hub, d: dict) -> Dict[str, Any]:
-    cfg_p, st_p, dis_p, card_p = _adv_paths()
-    allow_p = _adv_allow_path()
-    with _ADV_LOCK:
-        cfg = load_json(cfg_p, {})
-        st = load_json(st_p, dict(_DEFAULT_ADV_STATUS))
-        card = load_json(card_p, dict(_DEFAULT_ADV_CARD))
-        allow_cfg = load_json(allow_p, {})
-        if not isinstance(cfg, dict):
-            cfg = {}
-        if not isinstance(st, dict):
-            st = dict(_DEFAULT_ADV_STATUS)
-        if not isinstance(card, dict):
-            card = dict(_DEFAULT_ADV_CARD)
-        if not isinstance(allow_cfg, dict):
-            allow_cfg = {}
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    bundle = _read_adv_data(uid)
 
-        if isinstance(d.get("on"), bool):
-            st["on"] = d["on"]
-        if isinstance(d.get("text_enabled"), bool):
-            st["text_enabled"] = d["text_enabled"]
-        if d.get("interval_min") is not None:
-            st["interval_min"] = max(5, min(1440, int(d["interval_min"] or 60)))
-        if isinstance(d.get("content"), str):
-            cfg["content"] = d["content"][:4000]
-        if isinstance(d.get("disableGroups"), list):
-            dis_clean = list(dict.fromkeys(str(x).strip() for x in d["disableGroups"] if str(x).strip()))
-            save_json(dis_p, dis_clean)
-        if d.get("mode") in ("allow", "blacklist") or isinstance(d.get("allowGroups"), list):
-            mode = str(d["mode"]) if d.get("mode") in ("allow", "blacklist") else (
-                "allow" if isinstance(d.get("allowGroups"), list) else ("allow" if allow_cfg.get("mode") == "allow" else "blacklist")
-            )
-            groups = (
-                list(dict.fromkeys(str(x).strip() for x in d["allowGroups"] if str(x).strip()))
-                if isinstance(d.get("allowGroups"), list)
-                else list(dict.fromkeys(str(x).strip() for x in (allow_cfg.get("groups") or []) if str(x).strip()))
-            )
-            save_json(allow_p, {"mode": mode, "groups": groups})
-        if isinstance(d.get("card"), dict):
-            c_in = d["card"]
-            if isinstance(c_in.get("enabled"), bool):
-                card["enabled"] = c_in["enabled"]
-            if isinstance(c_in.get("user_id"), str):
-                card["user_id"] = c_in["user_id"].strip()
-            if isinstance(c_in.get("phone"), str):
-                card["phone"] = c_in["phone"].strip()
-            if isinstance(c_in.get("message"), str):
-                card["message"] = c_in["message"][:1000]
+    if isinstance(d.get("on"), bool):
+        bundle["on"] = d["on"]
+    if isinstance(d.get("text_enabled"), bool):
+        bundle["text_enabled"] = d["text_enabled"]
+    if d.get("interval_min") is not None:
+        bundle["interval_min"] = max(5, min(1440, int(d["interval_min"] or 60)))
+    if isinstance(d.get("content"), str):
+        bundle["content"] = d["content"][:4000]
+    if isinstance(d.get("disableGroups"), list):
+        bundle["disableGroups"] = list(dict.fromkeys(str(x).strip() for x in d["disableGroups"] if str(x).strip()))
+    if d.get("mode") in ("allow", "blacklist"):
+        bundle["mode"] = str(d["mode"])
+    if isinstance(d.get("allowGroups"), list):
+        bundle["allowGroups"] = list(dict.fromkeys(str(x).strip() for x in d["allowGroups"] if str(x).strip()))
+        if d.get("mode") not in ("allow", "blacklist"):
+            bundle["mode"] = "allow"
+    if isinstance(d.get("card"), dict):
+        c_in = d["card"]
+        card = dict(bundle.get("card") or _DEFAULT_ADV_CARD)
+        if isinstance(c_in.get("enabled"), bool):
+            card["enabled"] = c_in["enabled"]
+        if isinstance(c_in.get("user_id"), str):
+            card["user_id"] = c_in["user_id"].strip()
+        if isinstance(c_in.get("phone"), str):
+            card["phone"] = c_in["phone"].strip()
+        if isinstance(c_in.get("message"), str):
+            card["message"] = c_in["message"][:1000]
+        bundle["card"] = card
 
-        save_json(cfg_p, cfg)
-        save_json(st_p, st)
-        save_json(card_p, card)
+    saved = _write_adv_data(uid, bundle)
 
-    if st.get("on"):
-        _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if saved.get("on"):
         _ensure_adv_scheduler(_resolve_client_for_uid(hub, uid))
 
     if d.get("compact"):
-        return {"adv": _read_adv_data()}
-    return handle_bot_dashboard(hub, d)
+        return {"author_id": uid, "adv": saved}
+    return handle_bot_dashboard(hub, {"author_id": uid})
 
 
 def handle_adv_broadcast(hub, d: dict) -> Dict[str, Any]:
@@ -992,15 +1089,40 @@ def handle_adv_broadcast(hub, d: dict) -> Dict[str, Any]:
     if client is None:
         raise ValueError("Chưa có bot nào đang hoạt động để gửi ADV")
     from src.command.chat_bot.adv import adv_broadcast
-    threading.Thread(target=adv_broadcast, args=(client,), name="adv-broadcast-now", daemon=True).start()
-    return {"triggered": True}
+    threading.Thread(target=adv_broadcast, args=(client,), name=f"adv-now-{uid[:8]}", daemon=True).start()
+    return {"triggered": True, "author_id": uid}
+
+
+def _resolve_bg_target(hub, d: dict) -> Tuple[str, str]:
+    req_scope = str(d.get("scope") or "").strip().lower()
+    explicit_uid = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
+    if req_scope == "global":
+        return "", "global"
+    if req_scope == "account":
+        _, uid = _resolve_bot_entry_and_uid(hub, d)
+        return _safe_id(uid), "account"
+    if explicit_uid:
+        _, uid = _resolve_bot_entry_and_uid(hub, d)
+        return _safe_id(uid), "account"
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    return _safe_id(uid), "auto"
 
 
 def handle_bg_get(hub, d: dict) -> Dict[str, Any]:
-    return _bg_info(include_preview=bool(d.get("include_preview", False)))
+    uid, scope = _resolve_bg_target(hub, d)
+    return _bg_info(uid=uid, scope=scope, include_preview=bool(d.get("include_preview", False)))
 
 
 def handle_bg_set(hub, d: dict) -> Dict[str, Any]:
+    req_scope = str(d.get("scope") or "").strip().lower()
+    explicit_uid = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
+    use_account = (req_scope == "account") or (req_scope != "global" and bool(explicit_uid))
+    uid = ""
+    if use_account:
+        _, uid = _resolve_bot_entry_and_uid(hub, d)
+        uid = _safe_id(uid)
+    target_path = bot_bg_file_path(uid) if (use_account and uid) else GLOBAL_BG_PATH
+
     img_b64 = d.get("image_b64")
     img_url = str(d.get("image_url") or "").strip()
     raw_bytes = None
@@ -1009,7 +1131,6 @@ def handle_bg_set(hub, d: dict) -> Dict[str, Any]:
         s = img_b64.strip()
         if "," in s and s.startswith("data:image/"):
             s = s.split(",", 1)[1]
-        # Reject oversized base64 before decoding to protect Render 512MB RAM.
         if len(s) > int(_MAX_BG_BYTES * 1.4):
             raise ValueError("Ảnh quá lớn (tối đa 5 MB)")
         try:
@@ -1038,34 +1159,36 @@ def handle_bg_set(hub, d: dict) -> Dict[str, Any]:
             rgb = im.convert("RGB")
             if max(rgb.size) > _MAX_BG_DIM:
                 rgb.thumbnail((_MAX_BG_DIM, _MAX_BG_DIM), Image.Resampling.LANCZOS)
-            os.makedirs(os.path.dirname(GLOBAL_BG_PATH), exist_ok=True)
-            tmp_path = f"{GLOBAL_BG_PATH}.tmp.{threading.get_ident()}"
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            tmp_path = f"{target_path}.tmp.{threading.get_ident()}"
             rgb.save(tmp_path, format="JPEG", quality=92, optimize=True)
-            os.replace(tmp_path, GLOBAL_BG_PATH)
+            os.replace(tmp_path, target_path)
     except ValueError:
         raise
     except Exception as e:
         raise ValueError(f"Không xử lý được ảnh nền: {e}")
 
     clear_global_bg_cache()
-    return _bg_info(include_preview=bool(d.get("include_preview", False)))
+    scope_out = "account" if (use_account and uid) else "global"
+    return _bg_info(uid=uid, scope=scope_out, include_preview=bool(d.get("include_preview", False)))
 
 
 def handle_bg_reset(hub, d: dict) -> Dict[str, Any]:
-    if os.path.isfile(GLOBAL_BG_PATH):
+    req_scope = str(d.get("scope") or "").strip().lower()
+    explicit_uid = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
+    use_account = (req_scope == "account") or (req_scope != "global" and bool(explicit_uid))
+    uid = ""
+    if use_account:
+        _, uid = _resolve_bot_entry_and_uid(hub, d)
+        uid = _safe_id(uid)
+    target_path = bot_bg_file_path(uid) if (use_account and uid) else GLOBAL_BG_PATH
+    if os.path.isfile(target_path):
         try:
-            os.remove(GLOBAL_BG_PATH)
+            os.remove(target_path)
         except Exception as e:
             raise ValueError(f"Không xoá được ảnh nền: {e}")
     clear_global_bg_cache()
-    return {
-        "has_custom_bg": False,
-        "bg_mode": "off" if d.get("mode") == "off" else "default",
-        "preview_url": "",
-        "width": 0,
-        "height": 0,
-        "bytes": 0,
-    }
+    return _bg_info(uid=uid, scope="account" if (use_account and uid) else "global", include_preview=False)
 
 
 def _extract_member_ids(ginfo: Any) -> List[str]:
@@ -1126,6 +1249,7 @@ def handle_group_sync(hub, d: dict) -> Dict[str, Any]:
             continue
 
     save_json(_groups_cache_path(uid), groups_out)
+    _turso_sync_groups_cache(uid, groups_out)
     if new_members:
         save_json(_members_cache_path(uid), members_map)
 
@@ -1198,6 +1322,7 @@ def handle_group_members_sync(hub, d: dict) -> Dict[str, Any]:
     else:
         cached_groups.append(updated_meta)
     save_json(_groups_cache_path(uid), cached_groups)
+    _turso_sync_groups_cache(uid, cached_groups)
 
     # Only fetch profiles missing a real cached name, capped at max_fetch per click.
     missing = [muid for muid in mem_ids if not (members_map.get(muid) or {}).get("name")]
@@ -1998,14 +2123,264 @@ def handle_system_cache_clear(hub, d: dict) -> Dict[str, Any]:
 def handle_system_turso_sync(hub, d: dict) -> Dict[str, Any]:
     from .turso_store import turso_store
     action = str(d.get("action") or "flush").strip().lower()
+    pushed = []
     if action == "push" and turso_store.is_enabled():
         cfg = hub._load_login()
+        uids = []
         if isinstance(cfg, dict) and cfg.get("data"):
             turso_store.set_sync("login_json", cfg)
-        _, uid = _resolve_bot_entry_and_uid(hub, d)
-        if uid:
-            settings = read_settings(uid)
+            pushed.append("login_json")
+            for b in cfg["data"]:
+                if isinstance(b, dict) and b.get("author_id"):
+                    uids.append(str(b["author_id"]))
+        _, active_uid = _resolve_bot_entry_and_uid(hub, d)
+        if active_uid and active_uid not in uids:
+            uids.append(active_uid)
+        for u in uids:
+            safe = _safe_id(u)
+            if not safe:
+                continue
+            settings = read_settings(u)
             if isinstance(settings, dict) and settings:
-                turso_store.set_sync(f"bot_settings:{uid}", settings)
+                turso_store.set_sync(f"bot_settings:{safe}", settings)
+                pushed.append(f"bot_settings:{safe}")
+            if os.path.isfile(_adv_bundle_path(safe)):
+                turso_store.set_sync(f"adv:{safe}", _read_adv_data(safe))
+                pushed.append(f"adv:{safe}")
+            gc_p = _groups_cache_path(safe)
+            if os.path.isfile(gc_p):
+                raw_gc = load_json(gc_p, [])
+                if isinstance(raw_gc, list) and raw_gc:
+                    _turso_sync_groups_cache(safe, raw_gc)
+                    pushed.append(f"groups_cache:{safe}")
     turso_store.flush()
-    return {"action": action, "turso": turso_store.status()}
+    return {"action": action, "pushed": pushed, "turso": turso_store.status()}
+
+
+# --- Multi-Box Batch, Dedicated Anti/Event, Copy & Per-Account Profile APIs ---
+
+def handle_group_anti_set(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    anti_patch: Dict[str, Any] = {}
+    if isinstance(d.get("anti"), dict):
+        anti_patch.update(d["anti"])
+    shield = str(d.get("shield") or d.get("key") or "").strip()
+    if shield:
+        if shield == "badWords" and "words" in d:
+            anti_patch["badWords"] = d["words"]
+        elif isinstance(d.get("enabled"), bool):
+            anti_patch[shield] = d["enabled"]
+    if not anti_patch:
+        raise ValueError("Thiếu shield/enabled hoặc anti dict")
+    target_ids = _resolve_target_group_ids(hub, uid, d)
+    return handle_group_batch_update(hub, {
+        "author_id": uid,
+        "groupIds": target_ids,
+        "anti": anti_patch,
+        "compact": bool(d.get("compact", True)),
+    })
+
+
+def handle_group_events_set(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    ev_patch: Dict[str, bool] = {}
+    if isinstance(d.get("events"), dict):
+        for ek, ev in d["events"].items():
+            if ek in EVENT_KEYS and isinstance(ev, bool):
+                ev_patch[ek] = ev
+    event_key = str(d.get("event") or d.get("key") or "").strip()
+    if event_key and event_key in EVENT_KEYS and isinstance(d.get("enabled"), bool):
+        ev_patch[event_key] = d["enabled"]
+    if not ev_patch:
+        raise ValueError("Thiếu event/enabled hoặc events dict")
+    target_ids = _resolve_target_group_ids(hub, uid, d)
+    return handle_group_batch_update(hub, {
+        "author_id": uid,
+        "groupIds": target_ids,
+        "events": ev_patch,
+        "compact": bool(d.get("compact", True)),
+    })
+
+
+def handle_group_batch_update(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    target_ids = _resolve_target_group_ids(hub, uid, d)
+    bot_on = d.get("botOn")
+    dl_auto = d.get("dlAuto")
+    mute_all = d.get("isSlientAll")
+    anti = d.get("anti") if isinstance(d.get("anti"), dict) else None
+    events = d.get("events") if isinstance(d.get("events"), dict) else None
+
+    def _mut(settings: dict) -> dict:
+        settings["botOn"] = settings["botOn"] if isinstance(settings.get("botOn"), dict) else {}
+        settings["eventConfig"] = settings["eventConfig"] if isinstance(settings.get("eventConfig"), dict) else {}
+        settings["testMode"] = settings["testMode"] if isinstance(settings.get("testMode"), dict) else {}
+        settings["antiBadWord"] = settings["antiBadWord"] if isinstance(settings.get("antiBadWord"), dict) else {}
+        settings["isSlientAll"] = settings["isSlientAll"] if isinstance(settings.get("isSlientAll"), dict) else {}
+        dl_set = {str(x) for x in settings.get("dlAuto", []) if x} if isinstance(settings.get("dlAuto"), list) else set()
+
+        for gid in target_ids:
+            if isinstance(bot_on, bool):
+                settings["botOn"][gid] = bot_on
+            if isinstance(dl_auto, bool):
+                if dl_auto:
+                    dl_set.add(gid)
+                else:
+                    dl_set.discard(gid)
+            if isinstance(mute_all, bool):
+                settings["isSlientAll"][gid] = mute_all
+            if events is not None:
+                ec = settings["eventConfig"].get(gid) if isinstance(settings["eventConfig"].get(gid), dict) else {}
+                for ek in EVENT_KEYS:
+                    if isinstance(events.get(ek), bool):
+                        ec[ek] = events[ek]
+                settings["eventConfig"][gid] = ec
+            if anti is not None:
+                for ak in ANTI_LIST_KEYS:
+                    if isinstance(anti.get(ak), bool):
+                        settings[ak] = _set_list_item(settings.get(ak), gid, anti[ak])
+                if isinstance(anti.get("testMode"), bool):
+                    settings["testMode"][gid] = anti["testMode"]
+                if isinstance(anti.get("antiBadWord"), bool) or "badWords" in anti:
+                    bw = settings["antiBadWord"].get(gid) if isinstance(settings["antiBadWord"].get(gid), dict) else {"enabled": False, "words": []}
+                    if isinstance(anti.get("antiBadWord"), bool):
+                        bw["enabled"] = anti["antiBadWord"]
+                    if "badWords" in anti:
+                        bw["words"] = _parse_badwords(anti.get("badWords"))
+                    settings["antiBadWord"][gid] = bw
+
+        if isinstance(dl_auto, bool):
+            settings["dlAuto"] = sorted(dl_set)
+        return settings
+
+    new_settings = update_settings(uid, _mut)
+    gid0 = target_ids[0]
+    b_on, ev_out, anti_out = _extract_group_anti_events(new_settings, gid0)
+    return {
+        "author_id": uid,
+        "updated_count": len(target_ids),
+        "groupIds": target_ids,
+        "groupId": gid0,
+        "botOn": b_on,
+        "dlAuto": gid0 in (new_settings.get("dlAuto") or []),
+        "isSlientAll": bool((new_settings.get("isSlientAll") or {}).get(gid0, False)),
+        "events": ev_out,
+        "anti": anti_out,
+    }
+
+
+def handle_group_settings_copy(hub, d: dict) -> Dict[str, Any]:
+    _, uid = _resolve_bot_entry_and_uid(hub, d)
+    if not uid:
+        raise ValueError("Bot chưa có UID")
+    src_gid = str(d.get("fromGroupId") or "").strip()
+    if not src_gid:
+        raise ValueError("Thiếu fromGroupId")
+    if d.get("scopeAll") is True:
+        dash = handle_bot_dashboard(hub, {"author_id": uid, "lite": True})
+        targets = [str(g["id"]) for g in dash.get("groups", []) if g.get("id") and str(g["id"]) != src_gid]
+    else:
+        raw_to = d.get("toGroupIds") if isinstance(d.get("toGroupIds"), list) else ([d["toGroupId"]] if d.get("toGroupId") else [])
+        targets = list(dict.fromkeys(str(x).strip() for x in raw_to if str(x).strip() and str(x).strip() != src_gid))
+    if not targets:
+        raise ValueError("Thiếu toGroupIds đích (khác fromGroupId)")
+
+    settings = read_settings(uid) or {}
+    src_bot_on, src_ev, src_anti = _extract_group_anti_events(settings, src_gid)
+    src_dl = _list_contains(settings.get("dlAuto"), src_gid)
+    src_mute = bool((settings.get("isSlientAll") or {}).get(src_gid, False))
+    res = handle_group_batch_update(hub, {
+        "author_id": uid,
+        "groupIds": targets,
+        "botOn": src_bot_on,
+        "dlAuto": src_dl,
+        "isSlientAll": src_mute,
+        "events": src_ev,
+        "anti": src_anti,
+    })
+    res["fromGroupId"] = src_gid
+    return res
+
+
+def handle_account_settings_get(hub, d: dict) -> Dict[str, Any]:
+    entry, uid = _resolve_bot_entry_and_uid(hub, d)
+    settings = read_settings(uid) if uid else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    cached_groups = load_json(_groups_cache_path(uid), []) if uid else []
+    bot_on_map = settings.get("botOn") if isinstance(settings.get("botOn"), dict) else {}
+    acl_map = settings.get("acl") if isinstance(settings.get("acl"), dict) else {}
+    client = _resolve_client_for_uid(hub, uid)
+    prefix = (entry.get("prefix") if entry else None) or (getattr(client, "prefix", None) if client else None) or ","
+    return {
+        "author_id": uid,
+        "username": (entry.get("username") if entry else None) or (getattr(client, "bot", None) if client else None) or "",
+        "prefix": prefix,
+        "globalSettings": _build_global_settings_dict(settings),
+        "adv": _read_adv_data(uid),
+        "bg": _bg_info(uid=uid, include_preview=False),
+        "style": _extract_style_dict(settings),
+        "antiThresholds": _extract_thresholds_dict(settings),
+        "activeGroupsCount": sum(1 for v in bot_on_map.values() if v),
+        "totalGroups": len(cached_groups) if isinstance(cached_groups, list) else 0,
+        "aclCount": sum(1 for v in acl_map.values() if isinstance(v, list) and v),
+    }
+
+
+def handle_account_settings_copy(hub, d: dict) -> Dict[str, Any]:
+    src_uid = _safe_id(d.get("from_author_id") or d.get("fromUid") or "")
+    dst_uid = _safe_id(d.get("to_author_id") or d.get("toUid") or "")
+    if not src_uid or not dst_uid:
+        raise ValueError("Thiếu from_author_id hoặc to_author_id")
+    if src_uid == dst_uid:
+        raise ValueError("Tài khoản nguồn và đích không được trùng nhau")
+    copy_adv = bool(d.get("copyAdv", True))
+    copy_global = bool(d.get("copyGlobal", True))
+    copy_style = bool(d.get("copyStyle", True))
+    copy_thresholds = bool(d.get("copyThresholds", True))
+    copy_acl = bool(d.get("copyAcl", False))
+
+    src_settings = read_settings(src_uid) or {}
+    copied_keys: List[str] = []
+
+    def _mut(dst: dict) -> dict:
+        if copy_global:
+            for k in ("privateChatOff", "ghostStatus", "undoMode", "autoAcceptFriend", "cmdAutoReact", "cmdReactIcon", "adminBot", "highAdmin"):
+                if k in src_settings:
+                    dst[k] = src_settings[k]
+                    copied_keys.append(k)
+        if copy_style:
+            for k in ("titleFontSize", "bodyFontSize", "titleStyle"):
+                if k in src_settings:
+                    dst[k] = src_settings[k]
+                    copied_keys.append(k)
+        if copy_thresholds and "antiSettings" in src_settings:
+            dst["antiSettings"] = dict(src_settings["antiSettings"])
+            copied_keys.append("antiSettings")
+        if copy_acl and "acl" in src_settings:
+            dst["acl"] = dict(src_settings["acl"])
+            copied_keys.append("acl")
+        return dst
+
+    if copy_global or copy_style or copy_thresholds or copy_acl:
+        update_settings(dst_uid, _mut)
+
+    if copy_adv:
+        src_adv = _read_adv_data(src_uid)
+        src_adv["last_adv_time"] = 0
+        # Keep destination's own group allow/disable lists unless explicitly requested
+        if not d.get("copyAdvGroups", False):
+            dst_adv = _read_adv_data(dst_uid)
+            src_adv["mode"] = dst_adv.get("mode", "blacklist")
+            src_adv["allowGroups"] = dst_adv.get("allowGroups", [])
+            src_adv["disableGroups"] = dst_adv.get("disableGroups", [])
+        _write_adv_data(dst_uid, src_adv)
+        copied_keys.append("adv")
+
+    return {"copied": True, "from_author_id": src_uid, "to_author_id": dst_uid, "keys": copied_keys}

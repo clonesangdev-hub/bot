@@ -280,9 +280,57 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
         "op": "group.settings.update",
         "group": "group",
         "title": "Cập nhật anti/event/botOn nhóm",
-        "description": "Ghi trực tiếp botOn, events (8 key), anti (14 shield + antiBadWord + badWords + testMode).",
-        "params": {"groupId": "string?", "scopeAll": "bool?", "botOn": "bool?", "events": "object?", "anti": "object?", "compact": "bool?"},
-        "example": {"op": "group.settings.update", "id": 32, "d": {"groupId": "<GROUP_ID>", "anti": {"antiUrl": True}, "compact": True}},
+        "description": "Ghi trực tiếp botOn, events (9 key), anti (14 shield + antiBadWord + badWords + testMode).",
+        "params": {"author_id": "string?", "groupId": "string?", "scopeAll": "bool?", "botOn": "bool?", "events": "object?", "anti": "object?", "compact": "bool?"},
+        "example": {"op": "group.settings.update", "id": 32, "d": {"groupId": "<GROUP_ID>", "anti": {"antiUrl": True, "antiQR": True}, "compact": True}},
+    },
+    {
+        "op": "group.anti.set",
+        "group": "group",
+        "title": "Bật/Tắt nhanh 1 hoặc nhiều lá chắn Anti",
+        "description": "Bật/tắt riêng antiUrl, antiQR, antiSpam, antiCard, antiForward, antiBot, antiBotV2, antiTag, antiPhoto, antiVoice, antiFile, antiNude, antiSetup, antiAdd, antiBadWord, testMode cho 1 box, nhiều groupIds, hoặc scopeAll.",
+        "params": {"author_id": "string?", "shield": "string?", "enabled": "bool?", "anti": "object?", "groupId": "string?", "groupIds": "string[]?", "scopeAll": "bool?"},
+        "example": {"op": "group.anti.set", "id": 321, "d": {"groupId": "<GROUP_ID>", "shield": "antiUrl", "enabled": True}},
+    },
+    {
+        "op": "group.events.set",
+        "group": "group",
+        "title": "Bật/Tắt nhanh 1 hoặc nhiều Sự kiện nhóm",
+        "description": "Hỗ trợ 9 event: welcomeOn, leaveOn, kickOn, blockOn, adminOn, settingOn, updateOn, newLinkOn, joinRequestOn.",
+        "params": {"author_id": "string?", "event": "string?", "enabled": "bool?", "events": "object?", "groupId": "string?", "groupIds": "string[]?", "scopeAll": "bool?"},
+        "example": {"op": "group.events.set", "id": 322, "d": {"groupId": "<GROUP_ID>", "event": "welcomeOn", "enabled": True}},
+    },
+    {
+        "op": "group.batch.update",
+        "group": "group",
+        "title": "Cập nhật hàng loạt nhiều Box (Multi-Box)",
+        "description": "Áp dụng botOn, dlAuto, isSlientAll, 15 anti và 9 event cho danh sách groupIds hoặc toàn bộ box của acc Zalo chỉ trong 1 lần gọi.",
+        "params": {"author_id": "string?", "groupIds": "string[]?", "scopeAll": "bool?", "botOn": "bool?", "dlAuto": "bool?", "isSlientAll": "bool?", "anti": "object?", "events": "object?"},
+        "example": {"op": "group.batch.update", "id": 323, "d": {"groupIds": ["<GID1>", "<GID2>"], "botOn": True, "anti": {"antiUrl": True, "antiQR": True}}},
+    },
+    {
+        "op": "group.settings.copy",
+        "group": "group",
+        "title": "Sao chép cấu hình từ Box này sang Box khác",
+        "description": "Copy toàn bộ botOn, dlAuto, isSlientAll, 15 anti và 9 event từ fromGroupId sang toGroupIds hoặc scopeAll.",
+        "params": {"author_id": "string?", "fromGroupId": "string", "toGroupIds": "string[]?", "scopeAll": "bool?"},
+        "example": {"op": "group.settings.copy", "id": 324, "d": {"fromGroupId": "<SRC_GID>", "toGroupIds": ["<DST_GID>"]}},
+    },
+    {
+        "op": "account.settings.get",
+        "group": "bot",
+        "title": "Lấy toàn bộ cấu hình riêng của 1 Acc Zalo",
+        "description": "Trả prefix, globalSettings, adv riêng, bg riêng, style, antiThresholds, số nhóm và ACL.",
+        "params": {"author_id": "string"},
+        "example": {"op": "account.settings.get", "id": 325, "d": {"author_id": "<ZALO_UID>"}},
+    },
+    {
+        "op": "account.settings.copy",
+        "group": "bot",
+        "title": "Sao chép cấu hình giữa 2 Acc Zalo",
+        "description": "Copy globalSettings, style, antiThresholds, ACL và/hoặc ADV từ acc nguồn sang acc đích (không động vào cookie/IMEI).",
+        "params": {"from_author_id": "string", "to_author_id": "string", "copyGlobal": "bool?", "copyStyle": "bool?", "copyThresholds": "bool?", "copyAcl": "bool?", "copyAdv": "bool?", "copyAdvGroups": "bool?"},
+        "example": {"op": "account.settings.copy", "id": 326, "d": {"from_author_id": "<UID1>", "to_author_id": "<UID2>", "copyAdv": True}},
     },
     {
         "op": "group.anti.toggle_all",
@@ -437,68 +485,68 @@ _OPS_CATALOG: List[Dict[str, Any]] = [
     {
         "op": "adv.get",
         "group": "adv",
-        "title": "Xem cấu hình quảng cáo (ADV)",
-        "description": "Trạng thái bật/tắt, chu kỳ phút, nội dung, mode allow/blacklist, card.",
-        "params": {},
-        "example": {"op": "adv.get", "id": 51, "d": {}},
+        "title": "Xem cấu hình ADV riêng từng Acc Zalo",
+        "description": "Lưu tách biệt theo từng author_id (adv_<uid>.json + đồng bộ Turso adv:<uid>).",
+        "params": {"author_id": "string?"},
+        "example": {"op": "adv.get", "id": 51, "d": {"author_id": "<ZALO_UID>"}},
     },
     {
         "op": "adv.update",
         "group": "adv",
-        "title": "Cập nhật cấu hình ADV",
-        "description": "Bật/tắt ADV, đổi nội dung, interval_min (5..1440), card, mode.",
-        "params": {"on": "bool?", "interval_min": "int?", "content": "string?", "text_enabled": "bool?", "compact": "bool?"},
-        "example": {"op": "adv.update", "id": 52, "d": {"on": False, "interval_min": 60, "compact": True}},
+        "title": "Cập nhật ADV riêng cho 1 Acc Zalo",
+        "description": "Bật/tắt ADV, text_enabled, interval_min (5..1440), nội dung, mode allow/blacklist, danh thiếp card.",
+        "params": {"author_id": "string?", "on": "bool?", "text_enabled": "bool?", "interval_min": "int?", "content": "string?", "mode": "allow|blacklist?", "card": "object?", "compact": "bool?"},
+        "example": {"op": "adv.update", "id": 52, "d": {"author_id": "<ZALO_UID>", "on": False, "interval_min": 60, "compact": True}},
     },
     {
         "op": "adv.groups.list",
         "group": "adv",
-        "title": "Danh sách nhóm được phép gửi ADV",
-        "description": "Trả trạng thái allow/disable của từng nhóm.",
-        "params": {"q": "string?"},
-        "example": {"op": "adv.groups.list", "id": 53, "d": {}},
+        "title": "Danh sách nhóm ADV riêng của Acc Zalo",
+        "description": "Trả trạng thái allow/disable của từng nhóm thuộc acc chỉ định.",
+        "params": {"author_id": "string?", "q": "string?"},
+        "example": {"op": "adv.groups.list", "id": 53, "d": {"author_id": "<ZALO_UID>"}},
     },
     {
         "op": "adv.groups.update",
         "group": "adv",
-        "title": "Cập nhật nhóm gửi ADV",
-        "description": "Chọn từng nhóm, selectAll, clearAll hoặc đổi mode allow/blacklist.",
-        "params": {"groupId": "string?", "allowed": "bool?", "selectAll": "bool?", "clearAll": "bool?", "mode": "allow|blacklist?"},
-        "example": {"op": "adv.groups.update", "id": 54, "d": {"clearAll": True}},
+        "title": "Chọn nhóm gửi ADV riêng cho Acc Zalo",
+        "description": "Chọn từng nhóm, selectAll, clearAll hoặc đổi mode allow/blacklist cho từng acc.",
+        "params": {"author_id": "string?", "groupId": "string?", "allowed": "bool?", "selectAll": "bool?", "clearAll": "bool?", "mode": "allow|blacklist?"},
+        "example": {"op": "adv.groups.update", "id": 54, "d": {"author_id": "<ZALO_UID>", "clearAll": True}},
     },
     {
         "op": "adv.broadcast",
         "group": "adv",
-        "title": "Gửi quảng cáo ngay (nền)",
-        "description": "Kích hoạt 1 lượt gửi ADV theo cấu hình hiện tại.",
+        "title": "Gửi quảng cáo ngay (riêng Acc Zalo)",
+        "description": "Kích hoạt 1 lượt gửi ADV cho đúng acc author_id.",
         "params": {"author_id": "string?"},
-        "example": {"op": "adv.broadcast", "id": 55, "d": {}},
+        "example": {"op": "adv.broadcast", "id": 55, "d": {"author_id": "<ZALO_UID>"}},
     },
 
     # --- BG ---
     {
         "op": "bg.get",
         "group": "bg",
-        "title": "Xem thông tin ảnh nền chung",
-        "description": "Trả has_custom_bg, width, height, bytes, preview_url.",
-        "params": {"include_preview": "bool?"},
-        "example": {"op": "bg.get", "id": 56, "d": {}},
+        "title": "Xem ảnh nền (riêng Acc hoặc chung)",
+        "description": "Hỗ trợ scope: auto | account | global kèm author_id.",
+        "params": {"author_id": "string?", "scope": "auto|account|global?", "include_preview": "bool?"},
+        "example": {"op": "bg.get", "id": 56, "d": {"scope": "auto"}},
     },
     {
         "op": "bg.set",
         "group": "bg",
-        "title": "Đặt ảnh nền chung (Set BG)",
-        "description": "Nhận image_b64 (data URI hoặc base64) hoặc image_url (tối đa 5MB).",
-        "params": {"image_b64": "string?", "image_url": "string?"},
-        "example": {"op": "bg.set", "id": 57, "d": {"image_url": "https://example.com/bg.jpg"}},
+        "title": "Đặt ảnh nền (riêng Acc hoặc chung)",
+        "description": "Truyền author_id + scope='account' để đặt nền riêng cho 1 acc Zalo, hoặc scope='global' cho tất cả.",
+        "params": {"author_id": "string?", "scope": "account|global?", "image_b64": "string?", "image_url": "string?"},
+        "example": {"op": "bg.set", "id": 57, "d": {"scope": "global", "image_url": "https://example.com/bg.jpg"}},
     },
     {
         "op": "bg.reset",
         "group": "bg",
-        "title": "Xoá ảnh nền chung",
-        "description": "Đưa nền về mặc định và xoá cache globalBg.",
-        "params": {},
-        "example": {"op": "bg.reset", "id": 58, "d": {}},
+        "title": "Xoá ảnh nền (riêng Acc hoặc chung)",
+        "description": "Đưa nền acc hoặc nền chung về mặc định.",
+        "params": {"author_id": "string?", "scope": "account|global?"},
+        "example": {"op": "bg.reset", "id": 58, "d": {"scope": "global"}},
     },
 
     # --- ICON ---
@@ -671,8 +719,14 @@ def build_api_docs(
         f"  ws.send(JSON.stringify({{ op, id, d }}));\n"
         f"}});\n"
         f"ws.onopen = async () => {{\n"
-        f"  console.log(await call('features.get'));\n"
-        f"  await call('features.toggle', {{ feature: 'cmdAutoReact', enabled: true }});\n"
+        f"  const uid = '<ZALO_UID>';\n"
+        f"  // Bật antiUrl + antiQR cho nhiều box cùng lúc trên đúng acc Zalo\n"
+        f"  console.log(await call('group.batch.update', {{\n"
+        f"    author_id: uid, groupIds: ['<GID1>', '<GID2>'],\n"
+        f"    botOn: true, anti: {{ antiUrl: true, antiQR: true }}\n"
+        f"  }}));\n"
+        f"  // Set ADV riêng cho từng acc Zalo\n"
+        f"  await call('adv.update', {{ author_id: uid, on: true, interval_min: 60, content: 'Xin chao!', compact: true }});\n"
         f"}};"
     )
 

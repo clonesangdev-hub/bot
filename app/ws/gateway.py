@@ -167,15 +167,17 @@ API_GROUPS: Dict[str, tuple] = {
         "bot.update", "bot.delete", "bot.logout", "bot.manual_login",
         "bot.commands", "bot.command.toggle", "bot.commands.bulk",
         "bot.command.maintenance", "bot.command.permission",
+        "account.settings.get", "account.settings.copy",
     ),
     "features": (
         "features.get", "features.toggle", "bot.style.get", "bot.style.update",
     ),
     "group": (
         "group.list", "group.bot.toggle", "group.dlauto.toggle",
-        "group.settings.update", "group.anti.toggle_all", "group.events.toggle_all",
-        "group.badwords.update", "group.sync", "group.members.list",
-        "group.members.sync", "group.chat.top", "stats.reset",
+        "group.settings.update", "group.anti.set", "group.anti.toggle_all",
+        "group.events.set", "group.events.toggle_all", "group.batch.update",
+        "group.settings.copy", "group.badwords.update", "group.sync",
+        "group.members.list", "group.members.sync", "group.chat.top", "stats.reset",
     ),
     "moderation": (
         "group.mute.list", "group.mute.set", "group.acl.list", "group.acl.set",
@@ -673,7 +675,8 @@ class WSGateway:
         if not authed:
             return web.Response(status=401, text="unauthorized", headers=headers)
         from src.services.pillow.globalBg import get_global_bg_path
-        bg_path = get_global_bg_path()
+        req_uid = (request.query.get("uid") or "").strip()
+        bg_path = get_global_bg_path(req_uid)
         if not bg_path or not os.path.isfile(bg_path):
             return web.Response(status=404, text="no_bg", headers=headers)
         try:
@@ -964,6 +967,39 @@ class WSGateway:
         if op == "group.settings.update":
             res = await loop.run_in_executor(None, ws_handlers.handle_group_settings_update, self, d)
             item = ws_store.record(direction="ws", kind="group.settings", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")))
+            self.publish("event", item)
+            return res
+
+        if op == "group.anti.set":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_anti_set, self, d)
+            item = ws_store.record(direction="ws", kind="group.anti", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"{d.get('shield') or 'multi'}={d.get('enabled', '')}")
+            self.publish("event", item)
+            return res
+
+        if op == "group.events.set":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_events_set, self, d)
+            item = ws_store.record(direction="ws", kind="group.events", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"{d.get('event') or 'multi'}={d.get('enabled', '')}")
+            self.publish("event", item)
+            return res
+
+        if op == "group.batch.update":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_batch_update, self, d)
+            item = ws_store.record(direction="ws", kind="group.batch", text=f"n={res.get('updated_count')}")
+            self.publish("event", item)
+            return res
+
+        if op == "group.settings.copy":
+            res = await loop.run_in_executor(None, ws_handlers.handle_group_settings_copy, self, d)
+            item = ws_store.record(direction="ws", kind="group.copy", text=f"from={d.get('fromGroupId')} n={res.get('updated_count')}")
+            self.publish("event", item)
+            return res
+
+        if op == "account.settings.get":
+            return await loop.run_in_executor(None, ws_handlers.handle_account_settings_get, self, d)
+
+        if op == "account.settings.copy":
+            res = await loop.run_in_executor(None, ws_handlers.handle_account_settings_copy, self, d)
+            item = ws_store.record(direction="ws", kind="acct.copy", text=f"{res.get('from_author_id')}->{res.get('to_author_id')}")
             self.publish("event", item)
             return res
 

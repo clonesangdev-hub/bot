@@ -34,15 +34,122 @@ def _save(path, data):
                 json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
         except Exception as e:
             logger.error(f"[ADV] Lỗi ghi {path}: {e}")
+def _sanitize_uid(uid) -> str:
+    s = str(uid or "").strip()
+    return "".join(ch for ch in s if ch.isalnum() or ch in ("_", "-"))[:64]
+def _adv_bundle_path(uid) -> str:
+    safe = _sanitize_uid(uid)
+    base = os.environ.get("DATA_DIR", "data/config")
+    if not safe:
+        return os.path.join(base, "adv", "adv_default.json")
+    return os.path.join(base, "adv", f"adv_{safe}.json")
+def _default_bundle() -> dict:
+    return {
+        "on": False,
+        "text_enabled": True,
+        "interval_min": 60,
+        "last_adv_time": 0,
+        "content": "",
+        "mode": "blacklist",
+        "allowGroups": [],
+        "disableGroups": [],
+        "card": {"enabled": False, "user_id": "", "phone": "", "message": ""},
+    }
+def _normalize_bundle(raw) -> dict:
+    b = _default_bundle()
+    if not isinstance(raw, dict):
+        return b
+    b["on"] = bool(raw.get("on", False))
+    b["text_enabled"] = bool(raw.get("text_enabled", True))
+    try:
+        b["interval_min"] = max(5, min(1440, int(raw.get("interval_min", 60) or 60)))
+    except Exception:
+        b["interval_min"] = 60
+    try:
+        b["last_adv_time"] = int(raw.get("last_adv_time", 0) or 0)
+    except Exception:
+        b["last_adv_time"] = 0
+    b["content"] = str(raw.get("content") or "")[:4000]
+    b["mode"] = "allow" if raw.get("mode") == "allow" else "blacklist"
+    allow_raw = raw.get("allowGroups") if isinstance(raw.get("allowGroups"), list) else []
+    dis_raw = raw.get("disableGroups") if isinstance(raw.get("disableGroups"), list) else []
+    b["allowGroups"] = list(dict.fromkeys(str(x).strip() for x in allow_raw if str(x).strip()))
+    b["disableGroups"] = list(dict.fromkeys(str(x).strip() for x in dis_raw if str(x).strip()))
+    c_raw = raw.get("card") if isinstance(raw.get("card"), dict) else {}
+    b["card"] = {
+        "enabled": bool(c_raw.get("enabled", False)),
+        "user_id": str(c_raw.get("user_id") or "").strip(),
+        "phone": str(c_raw.get("phone") or "").strip(),
+        "message": str(c_raw.get("message") or "")[:1000],
+    }
+    return b
+def _load_legacy_bundle() -> dict:
+    cfg = _load(CONFIG_PATH, {})
+    st = _load(STATUS_PATH, _STATUS_DEFAULT)
+    dis = _load(DISABLE_PATH, [])
+    allow_cfg = _load(ALLOW_PATH, {})
+    card = _load(CARD_PATH, _CARD_DEFAULT)
+    return _normalize_bundle({
+        "on": bool(st.get("on", False)) if isinstance(st, dict) else False,
+        "text_enabled": bool(st.get("text_enabled", True)) if isinstance(st, dict) else True,
+        "interval_min": st.get("interval_min", 60) if isinstance(st, dict) else 60,
+        "last_adv_time": st.get("last_adv_time", 0) if isinstance(st, dict) else 0,
+        "content": cfg.get("content", "") if isinstance(cfg, dict) else "",
+        "mode": allow_cfg.get("mode", "blacklist") if isinstance(allow_cfg, dict) else "blacklist",
+        "allowGroups": allow_cfg.get("groups", []) if isinstance(allow_cfg, dict) else [],
+        "disableGroups": dis if isinstance(dis, list) else [],
+        "card": card if isinstance(card, dict) else {},
+    })
+def _load_account_adv(uid) -> dict:
+    path = _adv_bundle_path(uid)
+    with json_lock:
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    return _normalize_bundle(json.load(f))
+            except Exception as e:
+                logger.error(f"[ADV] Lỗi đọc {path}: {e}")
+    return _load_legacy_bundle()
+def _save_account_adv(uid, bundle: dict) -> dict:
+    clean = _normalize_bundle(bundle)
+    safe = _sanitize_uid(uid)
+    path = _adv_bundle_path(safe)
+    tmp = f"{path}.tmp.{threading.get_ident()}"
+    with json_lock:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(clean, f, ensure_ascii=False, separators=(",", ":"))
+            os.replace(tmp, path)
+        except Exception as e:
+            logger.error(f"[ADV] Lỗi ghi {path}: {e}")
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except Exception:
+                pass
+            raise
+    if safe:
+        try:
+            from app.ws.turso_store import turso_store
+            if not turso_store.is_restoring():
+                turso_store.set_debounced(f"adv:{safe}", clean, delay=2.0)
+        except Exception:
+            pass
+    return clean
 def _reply(this, data, thread_id, thread_type, user_id, text, color="or"):
     this.replyMessageStyle(text, data, thread_id, thread_type, color=color, title="ADV", userId=user_id)
-def _group_allowed(bot_uid, thread_id):
+def _group_allowed(bot_uid, thread_id, bundle=None):
     tid = str(thread_id)
-    allow_cfg = _load(ALLOW_PATH, {})
-    if isinstance(allow_cfg, dict) and allow_cfg.get("mode") == "allow":
-        allowed_groups = {str(g) for g in (allow_cfg.get("groups") or []) if g}
-        if tid not in allowed_groups:
+    if bundle is None:
+        bundle = _load_account_adv(bot_uid)
+    if isinstance(bundle, dict):
+        if tid in {str(g) for g in (bundle.get("disableGroups") or []) if g}:
             return False
+        if bundle.get("mode") == "allow":
+            allowed_groups = {str(g) for g in (bundle.get("allowGroups") or []) if g}
+            if tid not in allowed_groups:
+                return False
     wl = read_settings(bot_uid).get("groupWhitelist")
     if isinstance(wl, dict) and wl.get("enabled") is True and wl.get("groups"):
         if tid not in {str(g) for g in wl["groups"]}:
@@ -106,30 +213,26 @@ def _send_card_with_caption(this, card_config, target, thread_type):
             logger.error(f"[ADV] Lỗi gửi chữ kèm danh thiếp tới {target}")
     return card_sent, caption_sent
 def adv_broadcast(this):
-    config      = _load(CONFIG_PATH, {})
-    status      = _load(STATUS_PATH, _STATUS_DEFAULT)
-    adv_disable = _load(DISABLE_PATH, [])
-    card_config = _load(CARD_PATH, _CARD_DEFAULT)
-    text_on  = bool(status.get('text_enabled', False)) and bool((config.get('content') or '').strip())
-    card_on  = bool(card_config.get('enabled')) and bool(card_config.get('user_id')) and bool(card_config.get('phone'))
-    if not status.get('on', False) or not (text_on or card_on):
+    bot_uid     = str(getattr(this, "uid", None) or "")
+    bundle      = _load_account_adv(bot_uid)
+    card_config = bundle.get("card") or _CARD_DEFAULT
+    text_on     = bool(bundle.get('text_enabled', False)) and bool((bundle.get('content') or '').strip())
+    card_on     = bool(card_config.get('enabled')) and bool(card_config.get('user_id')) and bool(card_config.get('phone'))
+    if not bundle.get('on', False) or not (text_on or card_on):
         return
     try:
         all_groups = list(this.fetchAllGroups().gridVerMap.keys())
     except Exception as e:
         logger.error(f"[ADV] Lỗi lấy danh sách nhóm: {e}")
         return
-    bot_uid = str(getattr(this, "uid", None) or "bot")
     success, failed = [], []
     for group_id in all_groups:
-        if group_id in adv_disable:
-            continue
-        if not _group_allowed(bot_uid, group_id):
+        if not _group_allowed(bot_uid, group_id, bundle=bundle):
             continue
         try:
             sent_something = False
             if text_on:
-                ok = _broadcast_send_text(this, config['content'], group_id, ThreadType.GROUP)
+                ok = _broadcast_send_text(this, bundle['content'], group_id, ThreadType.GROUP)
                 if ok:
                     sent_something = True
                 else:
@@ -147,21 +250,22 @@ def adv_broadcast(this):
             failed.append(group_id)
             logger.error(f"[ADV] Lỗi gửi nhóm {group_id}: {e}")
     if success:
-        status['last_adv_time'] = int(time.time())
-        _save(STATUS_PATH, status)
-    logger.info(f"[ADV] Gửi thành công {len(success)}, thất bại {len(failed)}")
+        bundle['last_adv_time'] = int(time.time())
+        _save_account_adv(bot_uid, bundle)
+    logger.info(f"[ADV:{bot_uid}] Gửi thành công {len(success)}, thất bại {len(failed)}")
 def adv_scheduler(this):
     while True:
         try:
-            status = _load(STATUS_PATH, _STATUS_DEFAULT)
-            if status.get('on', False):
-                interval = int(status.get('interval_min', 60)) * 60
-                elapsed = int(time.time()) - status.get('last_adv_time', 0)
+            bot_uid = str(getattr(this, "uid", None) or "")
+            bundle = _load_account_adv(bot_uid)
+            if bundle.get('on', False):
+                interval = max(5, int(bundle.get('interval_min', 60))) * 60
+                elapsed = int(time.time()) - int(bundle.get('last_adv_time', 0) or 0)
                 if elapsed >= interval:
                     adv_broadcast(this)
                     time.sleep(interval)
                 else:
-                    time.sleep(interval - elapsed)
+                    time.sleep(max(10, interval - elapsed))
             else:
                 time.sleep(30)
         except Exception as e:
@@ -194,17 +298,17 @@ def AdvCommand(this, message, data, user_id, thread_id, thread_type):
     if len(parts) < 2:
         return _reply(this, data, thread_id, thread_type, user_id, _help_text(prefix))
     cmd         = parts[1].lower()
-    config      = _load(CONFIG_PATH, {})
-    status      = _load(STATUS_PATH, _STATUS_DEFAULT)
-    adv_disable = _load(DISABLE_PATH, [])
-    card_config = _load(CARD_PATH, _CARD_DEFAULT)
+    bot_uid     = str(getattr(this, "uid", None) or "")
+    bundle      = _load_account_adv(bot_uid)
+    adv_disable = bundle['disableGroups']
+    card_config = bundle['card']
     if cmd == 'set':
         if len(parts) < 3:
             return _reply(this, data, thread_id, thread_type, user_id,
                           f"Cách dùng: {prefix}adv set <nội dung>")
-        config['content'] = text.split(' ', 2)[2]
-        _save(CONFIG_PATH, config)
-        return _reply(this, data, thread_id, thread_type, user_id, "✅ Đã cập nhật nội dung quảng cáo!", "gr")
+        bundle['content'] = text.split(' ', 2)[2]
+        _save_account_adv(bot_uid, bundle)
+        return _reply(this, data, thread_id, thread_type, user_id, "✅ Đã cập nhật nội dung quảng cáo riêng cho acc này!", "gr")
     if cmd == 'setcard':
         if len(parts) < 4:
             return _reply(this, data, thread_id, thread_type, user_id,
@@ -220,7 +324,7 @@ def AdvCommand(this, message, data, user_id, thread_id, thread_type):
                               "Người dùng không tồn tại hoặc không có ảnh đại diện.\n"
                               "⚠️ Lưu ý: <uid> phải là UID Zalo (dãy số ID), không phải số điện thoại.", "r")
             card_config['user_id'], card_config['phone'] = uid, phone_content
-            _save(CARD_PATH, card_config)
+            _save_account_adv(bot_uid, bundle)
             return _reply(this, data, thread_id, thread_type, user_id, f"✅ Đã đặt danh thiếp cho user {uid}!", "gr")
         except Exception as e:
             return _reply(this, data, thread_id, thread_type, user_id, f"Lỗi: {e}", "r")
@@ -229,58 +333,58 @@ def AdvCommand(this, message, data, user_id, thread_id, thread_type):
             return _reply(this, data, thread_id, thread_type, user_id,
                           f"Cách dùng: {prefix}adv setcardtext <nội dung>")
         card_config['message'] = text.split(' ', 2)[2]
-        _save(CARD_PATH, card_config)
+        _save_account_adv(bot_uid, bundle)
         return _reply(this, data, thread_id, thread_type, user_id,
                       "✅ Đã đặt chữ gửi kèm ngay sau danh thiếp!", "gr")
     if cmd == 'card':
         card_config['enabled'] = not card_config.get('enabled', False)
-        _save(CARD_PATH, card_config)
+        _save_account_adv(bot_uid, bundle)
         state = 'bật' if card_config['enabled'] else 'tắt'
         return _reply(this, data, thread_id, thread_type, user_id, f"Đã {state} gửi danh thiếp kèm quảng cáo!", "gr")
     if cmd == 'text':
-        status['text_enabled'] = not status.get('text_enabled', True)
-        _save(STATUS_PATH, status)
-        state = 'bật' if status['text_enabled'] else 'tắt'
+        bundle['text_enabled'] = not bundle.get('text_enabled', True)
+        _save_account_adv(bot_uid, bundle)
+        state = 'bật' if bundle['text_enabled'] else 'tắt'
         return _reply(this, data, thread_id, thread_type, user_id, f"Đã {state} gửi tin nhắn TEXT quảng cáo!", "gr")
     if cmd == 'interval':
         if len(parts) != 3 or not parts[2].isdigit() or int(parts[2]) <= 0:
             return _reply(this, data, thread_id, thread_type, user_id,
                           f"Cách dùng: {prefix}adv interval <số phút nguyên dương>", "r")
-        status['interval_min'] = int(parts[2])
-        _save(STATUS_PATH, status)
+        bundle['interval_min'] = int(parts[2])
+        _save_account_adv(bot_uid, bundle)
         return _reply(this, data, thread_id, thread_type, user_id, f"⏰ Đã đặt khoảng thời gian: {parts[2]} phút!", "gr")
     if cmd == 'disable':
-        gid = parts[2] if len(parts) >= 3 else thread_id
+        gid = str(parts[2] if len(parts) >= 3 else thread_id)
         if gid not in adv_disable:
             adv_disable.append(gid)
-            _save(DISABLE_PATH, adv_disable)
+            _save_account_adv(bot_uid, bundle)
             return _reply(this, data, thread_id, thread_type, user_id, f"🚫 Đã tắt quảng cáo cho nhóm {gid}!", "gr")
         return _reply(this, data, thread_id, thread_type, user_id, f"Nhóm {gid} đã tắt quảng cáo từ trước.")
     if cmd == 'enable':
-        gid = parts[2] if len(parts) >= 3 else thread_id
+        gid = str(parts[2] if len(parts) >= 3 else thread_id)
         if gid in adv_disable:
             adv_disable.remove(gid)
-            _save(DISABLE_PATH, adv_disable)
+            _save_account_adv(bot_uid, bundle)
             return _reply(this, data, thread_id, thread_type, user_id, f"✅ Đã bật lại quảng cáo cho nhóm {gid}!", "gr")
         return _reply(this, data, thread_id, thread_type, user_id, f"Nhóm {gid} chưa từng bị tắt.")
     if cmd == 'on':
-        if status.get('on', False):
+        if bundle.get('on', False):
             return _reply(this, data, thread_id, thread_type, user_id, "Quảng cáo tự động đã bật sẵn rồi!")
-        status['on'] = True
-        _save(STATUS_PATH, status)
-        return _reply(this, data, thread_id, thread_type, user_id, "🚀 Đã bật quảng cáo tự động!", "gr")
+        bundle['on'] = True
+        _save_account_adv(bot_uid, bundle)
+        return _reply(this, data, thread_id, thread_type, user_id, "🚀 Đã bật quảng cáo tự động cho acc này!", "gr")
     if cmd == 'off':
-        if not status.get('on', False):
+        if not bundle.get('on', False):
             return _reply(this, data, thread_id, thread_type, user_id, "Quảng cáo tự động đã tắt sẵn rồi!")
-        status['on'] = False
-        _save(STATUS_PATH, status)
-        return _reply(this, data, thread_id, thread_type, user_id, "💤 Đã tắt quảng cáo tự động!", "gr")
+        bundle['on'] = False
+        _save_account_adv(bot_uid, bundle)
+        return _reply(this, data, thread_id, thread_type, user_id, "💤 Đã tắt quảng cáo tự động cho acc này!", "gr")
     if cmd == 'info':
         try:
             groups = list(this.fetchAllGroups().gridVerMap.keys())
         except Exception:
             groups = []
-        last_adv_time = status.get('last_adv_time', 0)
+        last_adv_time = int(bundle.get('last_adv_time', 0) or 0)
         if last_adv_time > 0:
             dt = datetime.fromtimestamp(last_adv_time)
             day_name = _DAY_MAP.get(dt.strftime("%A"), dt.strftime("%A"))
@@ -288,11 +392,12 @@ def AdvCommand(this, message, data, user_id, thread_id, thread_type):
         else:
             last_adv_str = "Chưa có"
         info_text = (
-            f"📊 Cấu hình quảng cáo:\n"
-            f"➜ Trạng thái chung: {'✅ Bật' if status.get('on', False) else '❌ Tắt'}\n"
-            f"➜ Khoảng thời gian: {status.get('interval_min', 60)} phút\n"
-            f"➜ Tin nhắn text: {'✅' if status.get('text_enabled', True) else '❌'}\n"
-            f"➜ Nội dung text: {config.get('content', '[Chưa đặt]')}\n"
+            f"📊 Cấu hình quảng cáo (Acc {bot_uid}):\n"
+            f"➜ Trạng thái chung: {'✅ Bật' if bundle.get('on', False) else '❌ Tắt'}\n"
+            f"➜ Chế độ nhóm: {bundle.get('mode', 'blacklist')}\n"
+            f"➜ Khoảng thời gian: {bundle.get('interval_min', 60)} phút\n"
+            f"➜ Tin nhắn text: {'✅' if bundle.get('text_enabled', True) else '❌'}\n"
+            f"➜ Nội dung text: {bundle.get('content') or '[Chưa đặt]'}\n"
             f"➜ Gửi danh thiếp: {'✅' if card_config.get('enabled') else '❌'}\n"
             f"➜ Chữ kèm danh thiếp: {card_config.get('message') or '[Chưa đặt]'}\n"
             f"➜ Số nhóm hiện tại: {len(groups)}\n"
@@ -301,20 +406,19 @@ def AdvCommand(this, message, data, user_id, thread_id, thread_type):
         )
         return _reply(this, data, thread_id, thread_type, user_id, info_text)
     if cmd == 'test':
-        text_on = status.get('text_enabled', True) and bool(config.get('content'))
+        text_on = bundle.get('text_enabled', True) and bool(bundle.get('content'))
         card_on = card_config.get('enabled') and card_config.get('user_id') and card_config.get('phone')
         if not (text_on or card_on):
             return _reply(this, data, thread_id, thread_type, user_id,
                           f"Chưa có gì để gửi! Dùng {prefix}adv set <nội dung> hoặc {prefix}adv setcard trước, "
                           f"và nhớ bật bằng {prefix}adv text / {prefix}adv card.", "r")
         target = parts[2] if len(parts) >= 3 else thread_id
-        bot_uid = str(getattr(this, "uid", None) or "bot")
-        if not _group_allowed(bot_uid, target):
+        if not _group_allowed(bot_uid, target, bundle=bundle):
             return _reply(this, data, thread_id, thread_type, user_id,
-                          f"⛔ Nhóm {target} chưa được thêm vào whitelist ({prefix}chatgr add).", "r")
+                          f"⛔ Nhóm {target} chưa được phép gửi ADV (kiểm tra chế độ allow/blacklist).", "r")
         ok = True
         if text_on:
-            ok = _broadcast_send_text(this, config['content'], target, ThreadType.GROUP)
+            ok = _broadcast_send_text(this, bundle['content'], target, ThreadType.GROUP)
         card_sent, caption_sent = (None, None)
         if card_on:
             card_sent, caption_sent = _send_card_with_caption(this, card_config, target, ThreadType.GROUP)

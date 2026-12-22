@@ -3,17 +3,18 @@ INDEX_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>zBot WS Control &amp; API Docs</title>
+<title>zBot WS Control — Multi-Account &amp; Anti</title>
 <style>
-:root{--bg:#090d16;--card:#111827;--bd:#1f2937;--ac:#22d3ee;--ok:#10b981;--warn:#f59e0b;--err:#ef4444;--tx:#e5e7eb;--mu:#9ca3af}
+:root{--bg:#090d16;--card:#111827;--bd:#1f2937;--ac:#22d3ee;--ok:#10b981;--warn:#f59e0b;--err:#ef4444;--tx:#e5e7eb;--mu:#9ca3af;--sw:#334155}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--tx);font:13px/1.45 system-ui,-apple-system,sans-serif;padding:12px}
-.wrap{max-width:1160px;margin:0 auto;display:grid;gap:12px}
+.wrap{max-width:1200px;margin:0 auto;display:grid;gap:12px}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px 14px}
+.acctBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:linear-gradient(90deg,#0f172a,#111827);border:1px solid #1e3a5f;border-radius:10px;padding:8px 14px}
 .brand{font-weight:700;font-size:15px;display:flex;align-items:center;gap:8px}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--err);display:inline-block}
 .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
-.pills{display:flex;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--mu)}
+.pills{display:flex;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--mu);align-items:center}
 .pill{background:#0b1220;border:1px solid var(--bd);padding:3px 8px;border-radius:999px}
 .pill b{color:var(--tx)}
 .tabs{display:flex;flex-wrap:wrap;gap:6px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:6px}
@@ -23,13 +24,13 @@ body{background:var(--bg);color:var(--tx);font:13px/1.45 system-ui,-apple-system
 .tabPane{display:none;gap:12px}
 .tabPane.active{display:grid}
 .grid{display:grid;grid-template-columns:320px 1fr;gap:12px}
-.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
 @media(max-width:780px){.grid{grid-template-columns:1fr}}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px}
-.card h3{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--ac);display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;align-items:center}
+.card h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--ac);display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;align-items:center}
 .qrbox{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
-.qrbox img{width:236px;height:236px;background:#fff;padding:6px;border-radius:10px;object-fit:contain;display:none}
-.qrph{width:236px;height:236px;border:1px dashed var(--bd);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--mu);padding:16px}
+.qrbox img{width:220px;height:220px;background:#fff;padding:6px;border-radius:10px;object-fit:contain;display:none}
+.qrph{width:220px;height:220px;border:1px dashed var(--bd);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--mu);padding:16px}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 button{background:#1e293b;color:var(--tx);border:1px solid var(--bd);border-radius:7px;padding:6px 10px;font-size:12px;cursor:pointer}
 button:hover{border-color:var(--ac)}
@@ -40,34 +41,49 @@ button.w{background:#3b2f0b;color:#fde68a;border-color:#92400e}
 button.sm{padding:4px 8px;font-size:11.5px}
 input,select,textarea{background:#0b1220;color:var(--tx);border:1px solid var(--bd);border-radius:7px;padding:6px 8px;font:12px ui-monospace,monospace}
 table{width:100%;border-collapse:collapse;font-size:12px}
-th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--bd);vertical-align:top}
+th,td{text-align:left;padding:6px 5px;border-bottom:1px solid var(--bd);vertical-align:middle}
 th{color:var(--mu);font-weight:600}
-.feed{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;max-height:240px;overflow:auto;font:11.5px/1.4 ui-monospace,monospace;display:flex;flex-direction:column;gap:4px}
+.feed{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;max-height:220px;overflow:auto;font:11.5px/1.4 ui-monospace,monospace;display:flex;flex-direction:column;gap:4px}
 .fi{border-bottom:1px solid #162032;padding-bottom:3px;word-break:break-word}
 .tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;margin-right:4px;background:#1f2937;color:#cbd5e1}
 .t-in{color:#38bdf8}.t-out{color:#34d399}.t-ev{color:#fbbf24}.t-ws{color:#c084fc}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}.mu{color:var(--mu)}
+pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px;max-height:250px;overflow:auto;font:11.5px/1.45 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{background:#0b1220;border:1px solid var(--bd);color:var(--mu);border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer}
-.chip.on{background:#0d2f24;border-color:#065f46;color:#6ee7b7;font-weight:600}
 .chip.active{background:var(--ac);border-color:var(--ac);color:#041016;font-weight:600}
-.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}.mu{color:var(--mu)}
-pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px;max-height:260px;overflow:auto;font:11.5px/1.45 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+/* Toggle Switches */
+.swGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:8px}
+.swCard{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#0b1220;border:1px solid var(--bd);border-radius:9px;padding:9px 11px;transition:border-color .15s}
+.swCard.on{border-color:#065f46;background:#081c18}
+.swInfo{display:flex;flex-direction:column;gap:2px;min-width:0}
+.swTitle{font-size:12.5px;font-weight:600;color:var(--tx)}
+.swDesc{font-size:11px;color:var(--mu)}
+.sw{position:relative;display:inline-block;width:40px;height:22px;flex-shrink:0}
+.sw input{opacity:0;width:0;height:0;position:absolute}
+.sw span{position:absolute;inset:0;background:var(--sw);border-radius:999px;cursor:pointer;transition:background .18s}
+.sw span::before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .18s}
+.sw input:checked + span{background:var(--ok)}
+.sw input:checked + span::before{transform:translateX(18px)}
 .kv{display:grid;grid-template-columns:130px 1fr auto;gap:8px;align-items:center;padding:6px 8px;background:#0b1220;border:1px solid var(--bd);border-radius:7px;font-size:12px}
 .kv code{color:var(--ac);word-break:break-all}
 .opList{display:grid;gap:8px;max-height:460px;overflow:auto;padding-right:4px}
 .opItem{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:9px 10px;display:flex;flex-direction:column;gap:4px}
 .opHead{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between}
 .opName{font:700 12.5px ui-monospace,monospace;color:var(--ac)}
-.cmdList{max-height:280px;overflow:auto;border:1px solid var(--bd);border-radius:8px;background:#0b1220}
+.cmdList{max-height:300px;overflow:auto;border:1px solid var(--bd);border-radius:8px;background:#0b1220}
 .cmdRow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;padding:5px 8px;border-bottom:1px solid #162032;font-size:12px}
+.multiPanel{background:#08101c;border:1px dashed #1e3a5f;border-radius:9px;padding:10px;display:none;flex-direction:column;gap:8px}
+.multiPanel.open{display:flex}
+.boxList{max-height:150px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px}
+.boxItem{display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:6px;background:#0b1220;border:1px solid var(--bd);font-size:11.5px;cursor:pointer}
+.av{width:28px;height:28px;border-radius:50%;object-fit:cover;background:#1f2937}
 .gate{position:fixed;inset:0;background:radial-gradient(circle at top,#111d33,#090d16 65%);display:flex;align-items:center;justify-content:center;padding:16px;z-index:99}
 .gateCard{width:100%;max-width:360px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:12px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .gateCard h2{font-size:18px;color:var(--tx);display:flex;align-items:center;gap:8px}
 .gateCard label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--mu)}
 .gateCard input{padding:9px 10px;font-size:13px;font-family:inherit}
 .gateErr{color:#fca5a5;font-size:12px;min-height:16px}
-.chkGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:6px}
-.chk{display:flex;gap:6px;align-items:center;background:#0b1220;border:1px solid var(--bd);padding:6px 8px;border-radius:7px;font-size:12px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -90,7 +106,6 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   <div class="bar">
     <div class="brand"><span id="dot" class="dot"></span>zBot WS Gateway <span id="conn" class="mu">Connecting...</span></div>
     <div class="pills">
-      <select id="activeBot" title="Chọn tài khoản Zalo thao tác" style="padding:3px 8px;border-radius:999px;font-size:12px"><option value="">Tài khoản mặc định</option></select>
       <span class="pill">RAM <b id="ram">-</b> MB</span>
       <span class="pill">Up <b id="up">-</b></span>
       <span class="pill">WS <b id="wsc">-</b></span>
@@ -103,9 +118,34 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     </div>
   </div>
 
+  <!-- ACTIVE ZALO ACCOUNT CONTEXT BAR -->
+  <div class="acctBar">
+    <div class="row">
+      <b style="color:var(--ac)">Đang cấu hình Acc Zalo:</b>
+      <select id="activeBot" style="min-width:240px;font-weight:600"><option value="">Chưa có tài khoản Zalo</option></select>
+      <span id="acctBadge" class="pill mu">Riêng từng tài khoản (ADV / BG / Nhóm / Anti / Event)</span>
+    </div>
+    <div class="row">
+      <button id="btnCopyAcctToggle" class="sm w">Copy cấu hình sang Acc khác</button>
+    </div>
+  </div>
+  <div id="copyAcctPanel" class="multiPanel">
+    <div class="row">
+      <span class="mu">Sao chép từ Acc hiện tại sang Acc đích:</span>
+      <select id="copyDstBot" style="min-width:220px"></select>
+      <label class="row"><input id="cpGlobal" type="checkbox" checked> Cài đặt chung</label>
+      <label class="row"><input id="cpStyle" type="checkbox" checked> Style chữ</label>
+      <label class="row"><input id="cpTh" type="checkbox" checked> Ngưỡng Anti</label>
+      <label class="row"><input id="cpAdv" type="checkbox" checked> ADV</label>
+      <label class="row"><input id="cpAcl" type="checkbox"> ACL Bypass</label>
+      <button id="btnCopyAcctDo" class="sm p">Thực hiện Copy</button>
+    </div>
+  </div>
+
   <div class="tabs">
     <button class="tabBtn active" data-tab="control">Điều khiển &amp; QR</button>
-    <button class="tabBtn" data-tab="features">Tính năng &amp; Nhóm</button>
+    <button class="tabBtn" data-tab="groups">Nhóm, Anti &amp; Thành viên</button>
+    <button class="tabBtn" data-tab="features">Tính năng &amp; Lệnh Bot</button>
     <button class="tabBtn" data-tab="docs">API Docs &amp; Kết nối</button>
   </div>
 
@@ -129,7 +169,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
 
       <div style="display:grid;gap:12px">
         <div class="card">
-          <h3>Danh sách Bot <button id="btnBotRefresh">Làm mới</button></h3>
+          <h3>Danh sách Bot Zalo (Đa tài khoản) <button id="btnBotRefresh">Làm mới</button></h3>
           <div style="overflow:auto">
             <table>
               <thead><tr><th>Tên</th><th>UID</th><th>Prefix</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
@@ -151,67 +191,62 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
             <input id="kwargs" placeholder='{"uid":"..."} JSON' style="flex:1;min-width:140px">
             <button id="btnCallZalo">Gọi API</button>
           </div>
-          <pre id="apiOut">Kết quả API sẽ hiện ở đây...</pre>
+          <pre id="apiOut" style="max-height:130px">Kết quả API sẽ hiện ở đây...</pre>
         </div>
       </div>
     </div>
 
     <div class="grid2">
       <div class="card">
-        <h3>Quảng cáo (ADV)
+        <h3>Quảng cáo (ADV) — Riêng Acc này
           <span class="row">
-            <button id="btnLoadAdv">Tải</button>
-            <button id="btnAdvBroadcast">Gửi ngay</button>
+            <button id="btnLoadAdv" class="sm">Tải</button>
+            <button id="btnAdvBroadcast" class="sm g">Gửi ngay</button>
           </span>
         </h3>
-        <div class="row">
-          <label><input id="advOn" type="checkbox"> Bật ADV</label>
-          <input id="advInt" type="number" min="5" max="1440" value="60" style="width:76px" placeholder="phút">
-          <span class="mu">phút</span>
+        <div class="swGrid" style="grid-template-columns:repeat(3,1fr)">
+          <div class="swCard" id="scAdvOn"><div class="swInfo"><span class="swTitle">Bật ADV</span></div><label class="sw"><input id="advOn" type="checkbox"><span></span></label></div>
+          <div class="swCard" id="scAdvTxt"><div class="swInfo"><span class="swTitle">Gửi Text</span></div><label class="sw"><input id="advTextOn" type="checkbox"><span></span></label></div>
+          <div class="swCard" id="scAdvCard"><div class="swInfo"><span class="swTitle">Gửi Card</span></div><label class="sw"><input id="advCardOn" type="checkbox"><span></span></label></div>
         </div>
-        <textarea id="advText" rows="2" placeholder="Nội dung quảng cáo..."></textarea>
-        <button id="btnSaveAdv" class="p">Lưu ADV</button>
-        <div class="row" style="justify-content:space-between;margin-top:4px">
+        <div class="row">
+          <span class="mu">Chu kỳ (phút):</span>
+          <input id="advInt" type="number" min="5" max="1440" value="60" style="width:76px">
+          <select id="advMode"><option value="blacklist">Tất cả trừ nhóm tắt</option><option value="allow">Chỉ nhóm được chọn</option></select>
+        </div>
+        <textarea id="advText" rows="2" placeholder="Nội dung text quảng cáo riêng cho acc này..."></textarea>
+        <div class="row">
+          <input id="advCardUid" placeholder="UID Card" style="flex:1;min-width:110px">
+          <input id="advCardPhone" placeholder="SĐT / text card" style="flex:1;min-width:110px">
+        </div>
+        <input id="advCardMsg" placeholder="Chữ gửi kèm ngay sau danh thiếp..." style="width:100%">
+        <button id="btnSaveAdv" class="p">Lưu ADV cho Acc đang chọn</button>
+        <div class="row" style="justify-content:space-between;margin-top:2px">
           <span class="mu" id="advGrpSt">Nhóm gửi ADV:</span>
           <span class="row">
-            <button id="btnLoadAdvGroups">Chọn nhóm</button>
-            <button id="btnAdvAllOn">Chọn hết</button>
-            <button id="btnAdvAllOff" class="d">Bỏ hết</button>
+            <button id="btnLoadAdvGroups" class="sm">Chọn nhóm</button>
+            <button id="btnAdvAllOn" class="sm g">Chọn hết</button>
+            <button id="btnAdvAllOff" class="sm d">Bỏ hết</button>
           </span>
         </div>
-        <div id="advGrpBox" class="feed" style="max-height:110px;display:none"></div>
+        <div id="advGrpBox" class="feed" style="max-height:125px;display:none"></div>
       </div>
 
       <div class="card">
-        <h3>Ảnh nền chung (Set BG) <span id="bgSt" class="mu">default</span></h3>
+        <h3>Ảnh nền (Set BG) <span id="bgSt" class="mu">default</span></h3>
+        <div class="row">
+          <select id="bgScope" style="flex:1">
+            <option value="account">Riêng Acc Zalo đang chọn</option>
+            <option value="global">Chung cho tất cả Acc</option>
+          </select>
+        </div>
         <input id="bgFile" type="file" accept="image/png,image/jpeg,image/webp">
         <div class="row">
           <button id="btnUploadBg" class="p">Đặt nền</button>
           <button id="btnResetBg" class="d">Xoá nền</button>
           <button id="btnLoadBg">Kiểm tra</button>
         </div>
-        <img id="bgPrev" style="max-height:80px;border-radius:6px;object-fit:cover;display:none" alt="BG">
-      </div>
-
-      <div class="card">
-        <h3>Quyền người dùng</h3>
-        <div class="row">
-          <input id="roleUid" placeholder="UID người dùng" style="flex:1;min-width:120px">
-        </div>
-        <div class="row">
-          <select id="roleAct" style="flex:1">
-            <option value="add_admin">Thêm Admin Bot</option>
-            <option value="remove_admin">Gỡ Admin Bot</option>
-            <option value="add_high_admin">Thêm High Admin</option>
-            <option value="remove_high_admin">Gỡ High Admin</option>
-            <option value="block_bot">Chặn dùng Bot</option>
-            <option value="unblock_bot">Gỡ chặn Bot</option>
-            <option value="add_dontcare">Thêm DontCare (tự xoá tin)</option>
-            <option value="remove_dontcare">Gỡ DontCare</option>
-          </select>
-          <button id="btnApplyRole" class="p">Áp dụng</button>
-        </div>
-        <button id="btnDashboard">Xem Dashboard JSON</button>
+        <img id="bgPrev" style="max-height:95px;border-radius:6px;object-fit:cover;display:none" alt="BG">
       </div>
 
       <div class="card">
@@ -219,15 +254,18 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
           <button id="apiMasterBtn" class="g">API: BẬT</button>
         </h3>
         <div id="apiGrpBox" class="row"></div>
+        <div class="swCard" id="scCmdReact">
+          <div class="swInfo"><span class="swTitle">Auto-react icon khi có lệnh</span><span class="swDesc">Chạy nền không làm chậm lệnh</span></div>
+          <label class="sw"><input id="cmdReactOn" type="checkbox"><span></span></label>
+        </div>
         <div class="row">
-          <label><input id="cmdReactOn" type="checkbox"> Auto-react lệnh</label>
-          <input id="cmdReactIcon" value="/-thanks" style="width:92px" placeholder="/-thanks">
-          <button id="btnSaveIconCfg">Lưu</button>
+          <input id="cmdReactIcon" value="/-thanks" style="width:105px" placeholder="/-thanks">
+          <button id="btnSaveIconCfg">Lưu icon</button>
         </div>
         <div class="row">
           <input id="rTid" placeholder="threadId" style="width:105px">
-          <input id="rMid" placeholder="msgId" style="width:90px">
-          <input id="rCid" placeholder="cliMsgId" style="width:90px">
+          <input id="rMid" placeholder="msgId" style="width:88px">
+          <input id="rCid" placeholder="cliMsgId" style="width:88px">
           <input id="rIcon" value="/-heart" style="width:76px">
           <button id="btnSendIcon" class="p">Thả icon</button>
         </div>
@@ -246,117 +284,182 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     </div>
   </div>
 
-  <!-- TAB 2: FEATURES & GROUPS -->
-  <div id="tab-features" class="tabPane">
-    <div class="grid2">
-      <div class="card">
-        <h3>Tính năng toàn cục &amp; Hệ thống
-          <button id="btnFeatRefresh">Tải lại</button>
-        </h3>
-        <div class="chkGrid">
-          <label class="chk"><input type="checkbox" data-feat="privateChatOff"> Tắt chat riêng (privateChatOff)</label>
-          <label class="chk"><input type="checkbox" data-feat="ghostStatus"> Ghost mode (tự xoá tin bot)</label>
-          <label class="chk"><input type="checkbox" data-feat="undoMode"> Thả tim thu hồi tin bot</label>
-          <label class="chk"><input type="checkbox" data-feat="autoAcceptFriend"> Tự chấp nhận kết bạn</label>
-          <label class="chk"><input type="checkbox" data-feat="cmdAutoReact"> Auto-react lệnh</label>
-          <label class="chk"><input type="checkbox" data-feat="repReact"> Tự react khi reply</label>
-        </div>
-        <div class="mu" style="font-size:11.5px;margin-top:4px">Style chữ phản hồi bot:</div>
-        <div class="chkGrid">
-          <label class="chk"><input type="checkbox" data-style="bold_all"> In đậm tất cả (bold_all)</label>
-          <label class="chk"><input type="checkbox" data-style="gc_all"> Gạch chân (gc_all)</label>
-          <label class="chk"><input type="checkbox" data-style="italic_all"> In nghiêng (italic_all)</label>
-          <label class="chk"><input type="checkbox" data-style="mix_all"> Mix màu (mix_all)</label>
-        </div>
-        <div class="row" style="margin-top:4px">
-          <button id="btnSysSyncGroups" class="p">Đồng bộ nhóm</button>
-          <button id="btnSysClearCache">Xoá Cache / GC</button>
-          <button id="btnSysTursoPush" class="g">Sync Turso</button>
-          <button id="btnSysHealth">Health</button>
-        </div>
-        <pre id="featOut" style="max-height:130px">Trạng thái thao tác tính năng...</pre>
-      </div>
-
-      <div class="card">
-        <h3>Ngưỡng kick Anti &amp; Miễn trừ (ACL)</h3>
-        <div class="row">
-          <span class="mu">Ngưỡng kick mặc định:</span>
-          <input id="antiThVal" type="number" min="1" max="50" value="7" style="width:70px">
-          <button id="btnAntiThSave" class="p">Lưu</button>
-          <button id="btnAntiThAll" class="w">Áp all module</button>
-        </div>
-        <div class="row">
-          <input id="aclUid" placeholder="UID miễn trừ anti (bypass)" style="flex:1;min-width:140px">
-          <button id="btnAclGrant" class="g">+ Bypass</button>
-          <button id="btnAclRevoke" class="d">Gỡ</button>
-          <button id="btnAclLoad">Tải</button>
-        </div>
-        <div id="aclBox" class="feed" style="max-height:120px"><div class="mu">Bấm Tải để xem ACL...</div></div>
-        <div class="row">
-          <button id="btnViolList">Xem vi phạm</button>
-          <button id="btnViolClearAll" class="d">Xoá tất cả vi phạm</button>
-        </div>
-      </div>
-    </div>
-
+  <!-- TAB 2: GROUPS, ANTI, EVENTS & MEMBERS -->
+  <div id="tab-groups" class="tabPane">
     <div class="card">
-      <h3>Quản lý Nhóm — Bật/Tắt nhanh (Bot / AutoDL / 14 Anti / 8 Sự kiện)
+      <h3>Quản lý Nhóm — Chọn Box / Multi-Box
         <span class="row">
-          <button id="btnGrpListLoad" class="p">Tải danh sách nhóm</button>
+          <button id="btnGrpListLoad" class="sm">Tải danh sách</button>
+          <button id="btnSysSyncGroups" class="sm p">Đồng bộ nhóm từ Zalo</button>
+          <button id="btnMultiBoxToggle" class="sm w">Chọn nhiều Box (Multi-Box)</button>
         </span>
       </h3>
       <div class="row">
-        <select id="featGrpSel" style="flex:1;min-width:220px"><option value="">-- Chọn nhóm --</option></select>
+        <input id="grpFilter" placeholder="Lọc tên nhóm..." style="width:200px">
+        <select id="featGrpSel" style="flex:1;min-width:230px"><option value="">-- Chọn nhóm --</option></select>
         <span id="featGrpMeta" class="mu"></span>
       </div>
-      <div class="chkGrid">
-        <label class="chk"><input id="gfBotOn" type="checkbox"> <b>Bật Bot nhóm (botOn)</b></label>
-        <label class="chk"><input id="gfDlAuto" type="checkbox"> Tự động tải link (dlAuto)</label>
-        <label class="chk"><input id="gfTestMode" type="checkbox"> Chống thu hồi (testMode)</label>
-        <label class="chk"><input id="gfMuteAll" type="checkbox"> Khoá chat cả nhóm (isSlientAll)</label>
+      <div id="multiBoxPanel" class="multiPanel">
+        <div class="row" style="justify-content:space-between">
+          <span><b>Chọn nhiều Box để áp dụng / copy cấu hình:</b> <span id="multiCnt" class="ok">0 box</span></span>
+          <span class="row">
+            <button id="btnMultiSelAll" class="sm g">Chọn tất cả</button>
+            <button id="btnMultiClear" class="sm">Bỏ chọn</button>
+            <button id="btnMultiCopy" class="sm p">Copy cấu hình Box đang xem sang các Box đã chọn</button>
+          </span>
+        </div>
+        <div id="multiBoxList" class="boxList"></div>
       </div>
-      <div class="row" style="justify-content:space-between">
-        <span class="mu"><b>14 lá chắn Anti</b></span>
+
+      <div class="swGrid">
+        <div class="swCard" id="scBotOn"><div class="swInfo"><span class="swTitle">Bật Bot nhóm (botOn)</span><span class="swDesc">Cho phép thành viên gọi lệnh</span></div><label class="sw"><input id="gfBotOn" type="checkbox"><span></span></label></div>
+        <div class="swCard" id="scDlAuto"><div class="swInfo"><span class="swTitle">Tự động tải Link</span><span class="swDesc">dlAuto TikTok, YT, Douyin...</span></div><label class="sw"><input id="gfDlAuto" type="checkbox"><span></span></label></div>
+        <div class="swCard" id="scTestMode"><div class="swInfo"><span class="swTitle">Chống Thu Hồi</span><span class="swDesc">Tự đăng lại tin thu hồi (testMode)</span></div><label class="sw"><input id="gfTestMode" type="checkbox"><span></span></label></div>
+        <div class="swCard" id="scMuteAll"><div class="swInfo"><span class="swTitle">Khoá chat cả nhóm</span><span class="swDesc">isSlientAll — tự xoá tin thường</span></div><label class="sw"><input id="gfMuteAll" type="checkbox"><span></span></label></div>
+      </div>
+      <pre id="grpOut" style="max-height:95px">Thao tác nhóm / anti / sự kiện sẽ hiện tại đây...</pre>
+    </div>
+
+    <div class="card">
+      <h3>15 Lá Chắn Anti Theo Nhóm
         <span class="row">
-          <button id="btnAntiAllOn" class="g sm">Bật hết Anti</button>
-          <button id="btnAntiAllOff" class="d sm">Tắt hết Anti</button>
+          <button id="btnAntiAllOn" class="sm g">Bật hết Anti</button>
+          <button id="btnAntiAllOff" class="sm d">Tắt hết Anti</button>
+          <button id="btnAntiMultiOn" class="sm w">Bật cho các Box đã chọn</button>
         </span>
-      </div>
-      <div id="antiChips" class="chips"></div>
-      <div class="row" style="justify-content:space-between">
-        <span class="mu"><b>8 sự kiện nhóm</b></span>
-        <span class="row">
-          <button id="btnEvAllOn" class="g sm">Bật hết Sự kiện</button>
-          <button id="btnEvAllOff" class="d sm">Tắt hết Sự kiện</button>
-        </span>
-      </div>
-      <div id="evChips" class="chips"></div>
+      </h3>
+      <div id="antiGrid" class="swGrid"></div>
       <div class="row">
-        <input id="gfBadWords" placeholder="Từ cấm (ngăn cách dấu phẩy): scam, lừa đảo..." style="flex:1;min-width:200px">
-        <label class="chk"><input id="gfBwOn" type="checkbox"> Bật lọc từ cấm</label>
+        <input id="gfBadWords" placeholder="Từ cấm (phân cách dấu phẩy): scam, lừa đảo, link bẩn..." style="flex:1;min-width:220px">
         <button id="btnSaveBw" class="p">Lưu từ cấm</button>
+        <span class="mu">Ngưỡng kick:</span>
+        <input id="antiThVal" type="number" min="1" max="50" value="7" style="width:65px">
+        <button id="btnAntiThSave" class="sm">Lưu</button>
+        <button id="btnAntiThAll" class="sm w">Áp all module</button>
+      </div>
+      <div class="row">
+        <button id="btnViolList" class="sm">Xem vi phạm Box này</button>
+        <button id="btnViolClearGrp" class="sm w">Xoá vi phạm Box này</button>
+        <button id="btnViolClearAll" class="sm d">Xoá tất cả vi phạm</button>
       </div>
     </div>
 
     <div class="card">
-      <h3>Quản lý Lệnh Bot (Bật/Tắt &amp; Bảo trì)
+      <h3>9 Thông Báo Sự Kiện Nhóm
         <span class="row">
-          <input id="cmdSearch" placeholder="Tìm tên lệnh..." style="width:180px">
-          <button id="btnCmdLoad" class="p">Tải lệnh</button>
-          <span id="cmdCount" class="mu">0 lệnh</span>
+          <button id="btnEvAllOn" class="sm g">Bật hết Sự kiện</button>
+          <button id="btnEvAllOff" class="sm d">Tắt hết Sự kiện</button>
         </span>
       </h3>
-      <div id="cmdListBox" class="cmdList"><div class="mu" style="padding:10px">Bấm "Tải lệnh" để xem và bật/tắt 220+ lệnh bot.</div></div>
+      <div id="evGrid" class="swGrid"></div>
+    </div>
+
+    <div class="card">
+      <h3>Thành Viên Trong Box
+        <span class="row">
+          <button id="btnMemLoad" class="sm">Tải TV cache</button>
+          <button id="btnMemSync" class="sm p">Tải tên TV box này (Zalo)</button>
+        </span>
+      </h3>
+      <div class="row">
+        <div id="memFilters" class="chips">
+          <button class="chip active" data-mf="all">Tất cả</button>
+          <button class="chip" data-mf="leaders">Trưởng/Phó</button>
+          <button class="chip" data-mf="admins">Admin Bot</button>
+          <button class="chip" data-mf="blocked">Bị chặn</button>
+          <button class="chip" data-mf="top_chat">Top chat</button>
+        </div>
+        <input id="memSearch" placeholder="Tìm theo tên hoặc UID..." style="flex:1;min-width:160px">
+      </div>
+      <div style="overflow:auto;max-height:300px">
+        <table>
+          <thead><tr><th>Thành viên</th><th>Vai trò</th><th>Tin nhắn</th><th>Quyền Bot</th><th>Thao tác</th></tr></thead>
+          <tbody id="memRows"><tr><td colspan="5" class="mu">Chọn nhóm và bấm "Tải TV cache"</td></tr></tbody>
+        </table>
+      </div>
     </div>
   </div>
 
-  <!-- TAB 3: API DOCS & CONNECTION GUIDE -->
+  <!-- TAB 3: FEATURES & COMMANDS -->
+  <div id="tab-features" class="tabPane">
+    <div class="grid2">
+      <div class="card">
+        <h3>Tính năng toàn cục (Riêng Acc này) <button id="btnFeatRefresh" class="sm">Tải lại</button></h3>
+        <div id="globalFeatGrid" class="swGrid"></div>
+        <div class="mu" style="font-size:11.5px">Style chữ phản hồi bot:</div>
+        <div id="styleGrid" class="swGrid"></div>
+        <div class="row">
+          <span class="mu">Cỡ tiêu đề:</span><input id="stTitleSz" type="number" min="8" max="24" value="12" style="width:62px">
+          <span class="mu">Cỡ nội dung:</span><input id="stBodySz" type="number" min="8" max="24" value="12" style="width:62px">
+          <button id="btnSaveStyleSz" class="sm p">Lưu cỡ chữ</button>
+        </div>
+        <div class="row">
+          <button id="btnSysClearCache" class="sm">Xoá Cache / GC</button>
+          <button id="btnSysTursoPush" class="sm g">Sync Turso (Push all)</button>
+          <button id="btnSysHealth" class="sm">Health</button>
+          <button id="btnTopGlobal" class="sm">Top Chat Global</button>
+        </div>
+        <pre id="featOut" style="max-height:130px">Trạng thái tính năng...</pre>
+      </div>
+
+      <div class="card">
+        <h3>Quyền người dùng &amp; Miễn trừ Anti (ACL)</h3>
+        <div class="row">
+          <input id="roleUid" placeholder="UID người dùng" style="flex:1;min-width:130px">
+          <select id="roleAct">
+            <option value="add_admin">Thêm Admin Bot</option>
+            <option value="remove_admin">Gỡ Admin Bot</option>
+            <option value="add_high_admin">Thêm High Admin</option>
+            <option value="remove_high_admin">Gỡ High Admin</option>
+            <option value="add_dev">Thêm Dev</option>
+            <option value="remove_dev">Gỡ Dev</option>
+            <option value="block_bot">Chặn dùng Bot</option>
+            <option value="unblock_bot">Gỡ chặn Bot</option>
+            <option value="add_dontcare">Thêm DontCare</option>
+            <option value="remove_dontcare">Gỡ DontCare</option>
+          </select>
+          <button id="btnApplyRole" class="p sm">Áp dụng</button>
+        </div>
+        <div class="row">
+          <input id="aclUid" placeholder="UID miễn trừ anti (bypass)" style="flex:1;min-width:130px">
+          <button id="btnAclGrant" class="sm g">+ Bypass</button>
+          <button id="btnAclRevoke" class="sm d">Gỡ</button>
+          <button id="btnAclLoad" class="sm">Tải ACL</button>
+        </div>
+        <div id="aclBox" class="feed" style="max-height:130px"><div class="mu">Bấm Tải ACL để xem...</div></div>
+        <button id="btnDashboard" class="sm">Xem Dashboard JSON đầy đủ</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Quản lý 220+ Lệnh Bot (Bật/Tắt, Bảo trì &amp; Quyền)
+        <span class="row">
+          <button id="btnCmdAllOn" class="sm g">Bật tất cả</button>
+          <button id="btnCmdAllOff" class="sm d">Tắt tất cả</button>
+          <button id="btnCmdLoad" class="sm p">Tải lệnh</button>
+        </span>
+      </h3>
+      <div class="row">
+        <input id="cmdSearch" placeholder="Tìm tên lệnh hoặc alias..." style="flex:1;min-width:180px">
+        <select id="cmdFilter">
+          <option value="all">Tất cả</option>
+          <option value="on">Đang bật</option>
+          <option value="off">Đang tắt</option>
+          <option value="maint">Đang bảo trì</option>
+        </select>
+        <span id="cmdCount" class="mu">0 lệnh</span>
+      </div>
+      <div id="cmdListBox" class="cmdList"><div class="mu" style="padding:10px">Bấm "Tải lệnh" để quản lý toàn bộ lệnh bot.</div></div>
+    </div>
+  </div>
+
+  <!-- TAB 4: API DOCS & CONNECTION GUIDE -->
   <div id="tab-docs" class="tabPane">
     <div class="card">
       <h3>Hướng dẫn kết nối nhanh (WS &amp; HTTP)
         <span class="row">
-          <button id="btnDocsReload">Làm mới Docs</button>
-          <a id="docsJsonLink" href="/api/docs" target="_blank" rel="noopener" style="color:var(--ac);font-size:12px">Mở /api/docs JSON</a>
+          <button id="btnDocsReload" class="sm">Làm mới Docs</button>
+          <a href="/api/docs" target="_blank" rel="noopener" style="color:var(--ac);font-size:12px">Mở /api/docs JSON</a>
         </span>
       </h3>
       <div id="docsEndpoints" style="display:grid;gap:6px"><div class="mu">Đang tải thông tin kết nối...</div></div>
@@ -380,13 +483,13 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
       <div class="card">
         <h3>Try-It WS Tester</h3>
         <label class="mu">Tên op
-          <input id="tryOp" value="features.get" style="width:100%;margin-top:4px">
+          <input id="tryOp" value="group.batch.update" style="width:100%;margin-top:4px">
         </label>
         <label class="mu">Payload <code>d</code> (JSON)
-          <textarea id="tryData" rows="5" style="width:100%;margin-top:4px">{}</textarea>
+          <textarea id="tryData" rows="6" style="width:100%;margin-top:4px">{}</textarea>
         </label>
         <button id="btnTrySend" class="p">Gửi qua WebSocket</button>
-        <pre id="tryOut" style="max-height:240px">Kết quả trả về...</pre>
+        <pre id="tryOut" style="max-height:260px">Kết quả trả về...</pre>
       </div>
 
       <div class="card">
@@ -404,18 +507,50 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
 (function(){
   'use strict';
   let ws = null, seq = 0, retry = 1000, retryTimer = null, pend = {}, liveOn = false, loggedIn = false, apiEnabled = true;
-  let docsCache = null, curSnip = 'javascript', curOpGrp = 'all';
-  let grpCache = [], cmdCache = [], dlAutoSet = new Set(), muteAllMap = {};
+  let botsCache = [], docsCache = null, curSnip = 'javascript', curOpGrp = 'all';
+  let grpCache = [], cmdCache = [], dlAutoSet = new Set(), muteAllMap = {}, multiSel = new Set(), curMemFilter = 'all';
 
-  const ANTI_KEYS = [
-    ['antiUrl','Anti Link'], ['antiSpam','Anti Spam'], ['antiBot','Anti Bot'], ['antiBotV2','Anti BotV2'],
-    ['antiCard','Anti Card'], ['antiQR','Anti QR'], ['antiForward','Anti Forward'], ['antiTag','Anti Tag'],
-    ['antiPhoto','Anti Ảnh'], ['antiVoice','Anti Voice'], ['antiFile','Anti File'], ['antiNude','Anti 18+'],
-    ['antiSetup','Anti Setup'], ['antiAdd','Anti Add']
+  const ANTI_DEFS = [
+    ['antiUrl','Chặn Link (URL)','Tự xoá & cảnh báo link rác'],
+    ['antiSpam','Chống Spam','Chặn flood tin nhắn'],
+    ['antiBadWord','Chặn Từ Cấm','Lọc từ khoá nhạy cảm'],
+    ['antiQR','Chặn Mã QR','Phát hiện & xoá ảnh QR'],
+    ['antiCard','Chặn Danh Thiếp','Chặn rải contact card'],
+    ['antiForward','Chặn Forward','Chặn chuyển tiếp hàng loạt'],
+    ['antiBot','Chặn Bot Khác','Phát hiện & kick bot lạ'],
+    ['antiBotV2','Chặn Bot V2','Lọc bot nâng cao v2'],
+    ['antiTag','Chặn Tag Ẩn','Chặn spam @mention'],
+    ['antiPhoto','Chặn Ảnh','Cấm gửi ảnh thường'],
+    ['antiVoice','Chặn Voice','Cấm gửi tin nhắn thoại'],
+    ['antiFile','Chặn File','Cấm gửi tệp đính kèm'],
+    ['antiNude','Chặn Ảnh 18+','Lọc nội dung nhạy cảm'],
+    ['antiAdd','Chặn Thêm Nhóm','Tự rời khi bị thêm vào'],
+    ['antiSetup','Chặn Đổi Cài Đặt','Khoá chỉnh sửa nhóm']
   ];
-  const EV_KEYS = [
-    ['welcomeOn','Chào mừng'], ['leaveOn','Rời nhóm'], ['kickOn','Bị kick'], ['blockOn','Bị chặn'],
-    ['adminOn','Đổi Admin'], ['settingOn','Đổi cài đặt'], ['updateOn','Cập nhật'], ['newLinkOn','Link mới']
+  const EV_DEFS = [
+    ['welcomeOn','Chào mừng','Ảnh/tin khi có TV mới'],
+    ['leaveOn','Rời nhóm','Báo khi TV tự rời'],
+    ['kickOn','Bị kick','Báo khi TV bị kick'],
+    ['blockOn','Bị chặn','Báo khi TV bị block'],
+    ['adminOn','Đổi Admin','Thêm/gỡ phó nhóm'],
+    ['settingOn','Đổi cài đặt','Khoá chat, đổi tên...'],
+    ['updateOn','Cập nhật nhóm','Đổi ảnh/mô tả nhóm'],
+    ['newLinkOn','Link mới','Đổi link mời nhóm'],
+    ['joinRequestOn','Duyệt vào nhóm','Báo khi có yêu cầu vào']
+  ];
+  const GLOBAL_FEATS = [
+    ['privateChatOff','Tắt chat riêng','Chỉ trả lời trong nhóm'],
+    ['ghostStatus','Chế độ Ghost','Tự xoá tin bot sau 60s'],
+    ['undoMode','Thu hồi bằng tim','Thả ❤️ xoá tin bot'],
+    ['autoAcceptFriend','Tự kết bạn','Auto chấp nhận lời mời'],
+    ['cmdAutoReact','Auto-react lệnh','Thả icon phản hồi nền'],
+    ['repReact','Auto-react reply','Thả icon ngẫu nhiên']
+  ];
+  const STYLE_DEFS = [
+    ['bold_all','In đậm tất cả','bold_all'],
+    ['gc_all','Gạch chân','gc_all'],
+    ['italic_all','In nghiêng','italic_all'],
+    ['mix_all','Mix màu chữ','mix_all']
   ];
 
   const $ = id => document.getElementById(id);
@@ -435,7 +570,9 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     if (aid) { o.author_id = aid; o.bot_id = aid; }
     return o;
   };
+  const setCardOn = (id, on) => { const el = $(id); if (el) el.classList.toggle('on', !!on); };
   const out = (k, r) => { $('apiOut').textContent = k + ':\n' + JSON.stringify(r, null, 2); };
+  const gOut = (k, r) => { $('grpOut').textContent = k + ':\n' + JSON.stringify(r, null, 2); };
   const fOut = (k, r) => { $('featOut').textContent = k + ':\n' + JSON.stringify(r, null, 2); };
 
   function copyText(txt, btn) {
@@ -446,10 +583,18 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     }
   }
 
+  function swCardHtml(title, desc, attrName, key, checked) {
+    return `<div class="swCard ${checked ? 'on' : ''}">
+      <div class="swInfo"><span class="swTitle">${esc(title)}</span><span class="swDesc">${esc(desc)}</span></div>
+      <label class="sw"><input type="checkbox" ${attrName}="${esc(key)}" ${checked ? 'checked' : ''}><span></span></label>
+    </div>`;
+  }
+
   function showTab(name) {
     document.querySelectorAll('.tabBtn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     document.querySelectorAll('.tabPane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
-    if (name === 'features' && loggedIn) { loadFeatures(); if (!grpCache.length) loadGroupListForFeat(); }
+    if (name === 'groups' && loggedIn) { loadFeaturesLight(); loadGroupListForFeat(); }
+    if (name === 'features' && loggedIn) { loadFeatures(); if (!cmdCache.length) loadCmds(); }
     if (name === 'docs' && loggedIn) { loadDocs(false); }
   }
 
@@ -457,18 +602,14 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     loggedIn = false;
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     if (ws) { try { ws.onclose = null; ws.close(); } catch (e) {} ws = null; }
-    $('dot').classList.remove('on');
-    $('conn').textContent = 'Locked';
-    $('appWrap').style.display = 'none';
-    $('loginGate').style.display = 'flex';
-    $('loginErr').textContent = msg || '';
-    $('userPill').style.display = 'none';
+    $('dot').classList.remove('on'); $('conn').textContent = 'Locked';
+    $('appWrap').style.display = 'none'; $('loginGate').style.display = 'flex';
+    $('loginErr').textContent = msg || ''; $('userPill').style.display = 'none';
   }
 
   function enterApp(email) {
     loggedIn = true;
-    $('loginGate').style.display = 'none';
-    $('appWrap').style.display = 'grid';
+    $('loginGate').style.display = 'none'; $('appWrap').style.display = 'grid';
     $('loginErr').textContent = '';
     if (email) { $('userEmail').textContent = email; $('userPill').style.display = 'inline-flex'; }
     if (!ws || ws.readyState > 1) connect();
@@ -476,10 +617,8 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
 
   function doLogin(ev) {
     if (ev) ev.preventDefault();
-    const email = $('loginEmail').value.trim();
-    const password = $('loginPass').value;
-    $('loginErr').textContent = '';
-    $('loginBtn').disabled = true;
+    const email = $('loginEmail').value.trim(), password = $('loginPass').value;
+    $('loginErr').textContent = ''; $('loginBtn').disabled = true;
     fetch('/api/auth/login', {
       method: 'POST', credentials: 'include',
       headers: {'Content-Type': 'application/json'},
@@ -487,8 +626,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     }).then(r => r.json().then(j => ({ok: r.ok, j}))).then(({ok, j}) => {
       $('loginBtn').disabled = false;
       if (!ok || !j.ok) { $('loginErr').textContent = (j && j.e) || 'Đăng nhập thất bại'; return; }
-      $('loginPass').value = '';
-      enterApp(j.email || email);
+      $('loginPass').value = ''; enterApp(j.email || email);
     }).catch(() => { $('loginBtn').disabled = false; $('loginErr').textContent = 'Lỗi kết nối máy chủ'; });
   }
 
@@ -503,18 +641,12 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     if (!q) return;
     $('qst').textContent = q.status || 'idle';
     $('qmsg').textContent = q.msg || '';
-    if (q.img) {
-      $('qrimg').src = q.img;
-      $('qrimg').style.display = 'block';
-      $('qrph').style.display = 'none';
-    } else {
-      $('qrimg').style.display = 'none';
-      $('qrph').style.display = 'flex';
+    if (q.img) { $('qrimg').src = q.img; $('qrimg').style.display = 'block'; $('qrph').style.display = 'none'; }
+    else {
+      $('qrimg').style.display = 'none'; $('qrph').style.display = 'flex';
       $('qrph').textContent = q.status === 'confirmed' ? 'Đăng nhập thành công!' : (q.msg || 'Chưa có QR');
     }
-    if (q.status === 'confirmed' && loggedIn) {
-      setTimeout(() => { req('bot.list'); req('status'); }, 600);
-    }
+    if (q.status === 'confirmed' && loggedIn) setTimeout(() => { req('bot.list'); req('status'); }, 600);
   }
 
   function setStatus(s) {
@@ -523,55 +655,55 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     $('up').textContent = fmtUp(s.uptime);
     $('wsc').textContent = s.ws_clients != null ? s.ws_clients : '-';
     if (s.bots) $('botsN').textContent = `${s.bots.live}/${s.bots.total}`;
-    if (s.store) {
-      $('jsz').textContent = (s.store.bytes / 1024).toFixed(1);
-      $('jcnt').textContent = `${s.store.count}/${s.store.max_items}`;
-    }
+    if (s.store) { $('jsz').textContent = (s.store.bytes / 1024).toFixed(1); $('jcnt').textContent = `${s.store.count}/${s.store.max_items}`; }
     if (s.keepalive) $('ka').textContent = s.keepalive.enabled ? `ON(${s.keepalive.count}/${s.keepalive.skipped || 0})` : 'OFF';
     if ($('dbSt')) $('dbSt').textContent = (s.turso && s.turso.enabled) ? 'Turso' : 'Local';
   }
 
   function renderBotSelector(list) {
-    const sel = $('activeBot');
-    if (!sel) return;
+    botsCache = Array.isArray(list) ? list : [];
+    const sel = $('activeBot'), dst = $('copyDstBot');
     const prev = sel.value;
-    if (!list || !list.length) {
+    if (!botsCache.length) {
       sel.innerHTML = '<option value="">Chưa có tài khoản Zalo</option>';
+      dst.innerHTML = '<option value="">--</option>';
       return;
     }
-    sel.innerHTML = list.map(b => {
+    const opts = botsCache.map(b => {
       const id = String(b.author_id || b.imei || '');
       const st = b._live ? '●' : (b.status ? '◐' : '○');
       const lbl = `${st} ${b.username || '(chưa rõ)'}${b.is_main_bot ? ' ★' : ''} (${id})`;
       return `<option value="${esc(id)}">${esc(lbl)}</option>`;
     }).join('');
+    sel.innerHTML = opts;
     if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+    dst.innerHTML = botsCache.filter(b => String(b.author_id || b.imei || '') !== sel.value).map(b => {
+      const id = String(b.author_id || b.imei || '');
+      return `<option value="${esc(id)}">${esc((b.username || id) + ' (' + id + ')')}</option>`;
+    }).join('') || '<option value="">(cần >= 2 acc)</option>';
+    const curB = botsCache.find(b => String(b.author_id || b.imei || '') === sel.value);
+    $('acctBadge').textContent = curB ? `${curB._live ? 'LIVE' : 'OFF'} • Prefix: ${curB.prefix || ','} • Riêng Acc` : 'Riêng từng Acc';
   }
 
   function renderBots(list) {
     const arr = Array.isArray(list) ? list : [];
     renderBotSelector(arr);
     const tb = $('botRows');
-    if (!arr.length) {
-      tb.innerHTML = '<tr><td colspan="5" class="mu">Chưa có bot nào — hãy quét QR</td></tr>';
-      return;
-    }
+    if (!arr.length) { tb.innerHTML = '<tr><td colspan="5" class="mu">Chưa có bot nào — hãy quét QR</td></tr>'; return; }
     tb.innerHTML = arr.map(b => {
-      const id = String(b.author_id || b.imei || '');
-      const pfx = String(b.prefix || ',');
+      const id = String(b.author_id || b.imei || ''), pfx = String(b.prefix || ',');
       const live = b._live ? '<span class="ok">LIVE</span>' : (b.status ? '<span class="warn">WAIT</span>' : '<span class="mu">OFF</span>');
       const toggleBtn = b._live
-        ? `<button data-act="bot.stop" data-id="${esc(id)}">Dừng</button>`
-        : `<button class="g" data-act="bot.start" data-id="${esc(id)}">Chạy</button>`;
+        ? `<button class="sm" data-act="bot.stop" data-id="${esc(id)}">Dừng</button>`
+        : `<button class="sm g" data-act="bot.start" data-id="${esc(id)}">Chạy</button>`;
       return `<tr>
         <td>${esc(b.username || '(chưa rõ)')}${b.is_main_bot ? ' <span class="ok">★</span>' : ''}</td>
-        <td class="mu">${esc(id)}</td>
-        <td>${esc(pfx)}</td>
-        <td>${live}</td>
+        <td class="mu">${esc(id)}</td><td>${esc(pfx)}</td><td>${live}</td>
         <td class="row">
           ${toggleBtn}
-          <button data-act="bot.prefix" data-id="${esc(id)}" data-prefix="${esc(pfx)}">Prefix</button>
-          <button class="d" data-act="bot.delete" data-id="${esc(id)}">Xoá</button>
+          <button class="sm p" data-act="bot.use" data-id="${esc(id)}">Cấu hình</button>
+          <button class="sm" data-act="bot.prefix" data-id="${esc(id)}" data-prefix="${esc(pfx)}">Prefix</button>
+          <button class="sm d" data-act="bot.delete" data-id="${esc(id)}">Xoá</button>
         </td>
       </tr>`;
     }).join('');
@@ -580,10 +712,8 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   function pushFeed(it) {
     const f = $('feed');
     if (f.firstChild && f.firstChild.classList && f.firstChild.classList.contains('mu')) f.innerHTML = '';
-    const d = it.d || 'ev';
-    const cls = d === 'in' ? 't-in' : d === 'out' ? 't-out' : d === 'ws' ? 't-ws' : 't-ev';
-    const el = document.createElement('div');
-    el.className = 'fi';
+    const d = it.d || 'ev', cls = d === 'in' ? 't-in' : d === 'out' ? 't-out' : d === 'ws' ? 't-ws' : 't-ev';
+    const el = document.createElement('div'); el.className = 'fi';
     const meta = [it.tid ? `tid:${it.tid}` : '', it.u ? `u:${it.u}` : ''].filter(Boolean).join(' ');
     el.innerHTML = `<span class="mu">${esc(fmtT(it.t))}</span> <span class="tag ${esc(cls)}">${esc(d)}:${esc(it.k || '')}</span> ${meta ? `<span class="mu">[${esc(meta)}]</span> ` : ''}${esc(it.m || '')}`;
     f.prepend(el);
@@ -593,8 +723,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   function req(op, d) {
     return new Promise((res, rej) => {
       if (!ws || ws.readyState !== 1) { rej('WS chưa kết nối'); return; }
-      const id = ++seq;
-      pend[id] = {res, rej};
+      const id = ++seq; pend[id] = {res, rej};
       ws.send(JSON.stringify({op, id, d: d || {}}));
       setTimeout(() => { if (pend[id]) { delete pend[id]; rej('timeout'); } }, 20000);
     }).then(r => {
@@ -605,41 +734,44 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     }).catch(e => { $('apiOut').textContent = 'Lỗi: ' + e; return null; });
   }
 
-  function botOp(op, id) {
-    req(op, {author_id: id}).then(() => setTimeout(() => { req('bot.list'); req('status'); }, 400));
-  }
+  function botOp(op, id) { req(op, {author_id: id}).then(() => setTimeout(() => { req('bot.list'); req('status'); }, 400)); }
 
   function loadAdv() {
     req('adv.get', botArg()).then(r => {
       if (!r) return;
-      $('advOn').checked = !!r.on;
+      $('advOn').checked = !!r.on; setCardOn('scAdvOn', r.on);
+      $('advTextOn').checked = r.text_enabled !== false; setCardOn('scAdvTxt', r.text_enabled !== false);
+      const card = r.card || {};
+      $('advCardOn').checked = !!card.enabled; setCardOn('scAdvCard', card.enabled);
+      $('advCardUid').value = card.user_id || '';
+      $('advCardPhone').value = card.phone || '';
+      $('advCardMsg').value = card.message || '';
       $('advInt').value = r.interval_min || 60;
+      $('advMode').value = r.mode === 'allow' ? 'allow' : 'blacklist';
       $('advText').value = r.content || '';
-      out('adv.get', r);
+      out('adv.get (' + (r.author_id || 'default') + ')', r);
     });
   }
 
   function renderAdvGroups(r) {
     if (!r) return;
     $('advGrpSt').textContent = `ADV (${r.mode}): ${r.allowedCount}/${r.total} nhóm`;
-    const box = $('advGrpBox');
-    box.style.display = 'flex';
-    box.innerHTML = (r.groups || []).map(g => {
-      const gid = String(g.id || '');
-      return `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-adv-gid="${esc(gid)}" ${g.allowed ? 'checked' : ''}><span>${esc(g.name)} <span class="mu">(${esc(g.totalMember)})</span></span></label>`;
-    }).join('') || '<div class="mu">Chưa có nhóm</div>';
+    const box = $('advGrpBox'); box.style.display = 'flex';
+    box.innerHTML = (r.groups || []).map(g =>
+      `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-adv-gid="${esc(g.id)}" ${g.allowed ? 'checked' : ''}><span>${esc(g.name)} <span class="mu">(${esc(g.totalMember)})</span></span></label>`
+    ).join('') || '<div class="mu">Chưa có nhóm</div>';
   }
 
   function loadBg() {
-    req('bg.get').then(r => {
+    const scope = $('bgScope').value;
+    req('bg.get', botArg({scope})).then(r => {
       if (!r) return;
-      $('bgSt').textContent = r.bg_mode || 'default';
-      if (r.has_custom_bg) {
-        $('bgPrev').src = '/bg/preview?t=' + Date.now();
+      $('bgSt').textContent = `${r.bg_mode || 'default'}`;
+      if (r.has_custom_bg && r.preview_url) {
+        const sep = r.preview_url.includes('?') ? '&' : '?';
+        $('bgPrev').src = r.preview_url + sep + 't=' + Date.now();
         $('bgPrev').style.display = 'block';
-      } else {
-        $('bgPrev').style.display = 'none';
-      }
+      } else $('bgPrev').style.display = 'none';
       out('bg.get', r);
     });
   }
@@ -652,7 +784,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     const dis = new Set(r.disabled_groups || []);
     $('apiGrpBox').innerHTML = Object.keys(r.groups || {}).map(g => {
       const isOff = dis.has(g);
-      return `<button class="${isOff ? 'd' : 'g'}" data-api-grp="${esc(g)}" data-on="${isOff ? '1' : '0'}">${esc(g)}</button>`;
+      return `<button class="sm ${isOff ? 'd' : 'g'}" data-api-grp="${esc(g)}" data-on="${isOff ? '1' : '0'}">${esc(g)}</button>`;
     }).join('');
   }
 
@@ -660,28 +792,17 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   function loadIconCfg() {
     req('icon.settings.get', botArg()).then(r => {
       if (!r) return;
-      $('cmdReactOn').checked = !!r.cmdAutoReact;
+      $('cmdReactOn').checked = !!r.cmdAutoReact; setCardOn('scCmdReact', r.cmdAutoReact);
       $('cmdReactIcon').value = r.cmdReactIcon || '/-thanks';
     });
   }
 
-  // --- FEATURES TAB ---
-  function loadFeatures() {
+  // --- GROUPS TAB ---
+  function loadFeaturesLight() {
     req('features.get', botArg()).then(r => {
       if (!r) return;
-      const gs = r.globalSettings || {};
-      document.querySelectorAll('input[data-feat]').forEach(inp => {
-        const k = inp.dataset.feat;
-        if (k === 'repReact') inp.checked = !!(r.repReact && r.repReact.enabled);
-        else inp.checked = !!gs[k];
-      });
-      const st = r.style || {};
-      document.querySelectorAll('input[data-style]').forEach(inp => {
-        inp.checked = !!st[inp.dataset.style];
-      });
       dlAutoSet = new Set((r.dlAuto || []).map(String));
       if (r.antiThresholds) $('antiThVal').value = r.antiThresholds.kickThreshold || 7;
-      fOut('features.get', {activeGroups: r.activeGroupsCount, commands: `${r.totalCommands - r.disabledCommandsCount}/${r.totalCommands}`, maintenance: (r.maintenance || []).length});
       renderSelectedGroup();
     });
     req('group.mute.list', botArg()).then(r => {
@@ -691,19 +812,32 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   }
 
   function loadGroupListForFeat() {
-    req('group.list', botArg({limit: 300})).then(r => {
+    req('group.list', botArg({limit: 400})).then(r => {
       if (!r) return;
       grpCache = r.groups || [];
-      const sel = $('featGrpSel');
-      const prev = sel.value;
-      sel.innerHTML = '<option value="">-- Chọn nhóm --</option>' + grpCache.map(g => {
-        const mark = g.botOn ? '● ' : '○ ';
-        return `<option value="${esc(g.id)}">${esc(mark + g.name)} (${esc(g.totalMember)})</option>`;
-      }).join('');
-      if (prev && grpCache.some(g => String(g.id) === prev)) sel.value = prev;
-      else if (grpCache.length) sel.value = String(grpCache[0].id);
+      renderGroupDropdown();
+      renderMultiBoxList();
       renderSelectedGroup();
     });
+  }
+
+  function renderGroupDropdown() {
+    const q = ($('grpFilter').value || '').trim().toLowerCase();
+    const list = q ? grpCache.filter(g => String(g.name || '').toLowerCase().includes(q) || String(g.id).includes(q)) : grpCache;
+    const sel = $('featGrpSel'), prev = sel.value;
+    sel.innerHTML = '<option value="">-- Chọn nhóm --</option>' + list.map(g =>
+      `<option value="${esc(g.id)}">${esc((g.botOn ? '● ' : '○ ') + g.name)} (${esc(g.totalMember)})</option>`
+    ).join('');
+    if (prev && list.some(g => String(g.id) === prev)) sel.value = prev;
+    else if (list.length) sel.value = String(list[0].id);
+  }
+
+  function renderMultiBoxList() {
+    $('multiCnt').textContent = `${multiSel.size} box`;
+    $('multiBoxList').innerHTML = grpCache.map(g => {
+      const id = String(g.id);
+      return `<label class="boxItem"><input type="checkbox" data-mbox="${esc(id)}" ${multiSel.has(id) ? 'checked' : ''}><span>${esc(g.name)}</span></label>`;
+    }).join('') || '<div class="mu">Chưa có nhóm</div>';
   }
 
   function renderSelectedGroup() {
@@ -711,52 +845,98 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     const g = grpCache.find(x => String(x.id) === gid);
     if (!g) {
       $('featGrpMeta').textContent = '';
-      $('antiChips').innerHTML = '';
-      $('evChips').innerHTML = '';
+      $('antiGrid').innerHTML = ANTI_DEFS.map(([k, t, d]) => swCardHtml(t, d, 'data-anti-key', k, false)).join('');
+      $('evGrid').innerHTML = EV_DEFS.map(([k, t, d]) => swCardHtml(t, d, 'data-ev-key', k, false)).join('');
       return;
     }
+    const anti = g.anti || {}, evs = g.events || {};
     $('featGrpMeta').textContent = `ID: ${g.id} • ${g.totalMember} TV • ${g.msgCount || 0} tin`;
-    $('gfBotOn').checked = !!g.botOn;
-    $('gfDlAuto').checked = dlAutoSet.has(String(g.id));
-    $('gfTestMode').checked = !!(g.anti && g.anti.testMode);
-    $('gfMuteAll').checked = !!muteAllMap[String(g.id)];
-    const anti = g.anti || {};
-    $('antiChips').innerHTML = ANTI_KEYS.map(([k, lbl]) => {
-      const on = !!anti[k];
-      return `<button class="chip ${on ? 'on' : ''}" data-anti-key="${esc(k)}" data-on="${on ? '0' : '1'}">${esc(lbl)}</button>`;
-    }).join('');
-    const evs = g.events || {};
-    $('evChips').innerHTML = EV_KEYS.map(([k, lbl]) => {
-      const on = !!evs[k];
-      return `<button class="chip ${on ? 'on' : ''}" data-ev-key="${esc(k)}" data-on="${on ? '0' : '1'}">${esc(lbl)}</button>`;
-    }).join('');
+    $('gfBotOn').checked = !!g.botOn; setCardOn('scBotOn', g.botOn);
+    $('gfDlAuto').checked = dlAutoSet.has(String(g.id)); setCardOn('scDlAuto', dlAutoSet.has(String(g.id)));
+    $('gfTestMode').checked = !!anti.testMode; setCardOn('scTestMode', anti.testMode);
+    $('gfMuteAll').checked = !!muteAllMap[String(g.id)]; setCardOn('scMuteAll', muteAllMap[String(g.id)]);
+    $('antiGrid').innerHTML = ANTI_DEFS.map(([k, t, d]) => swCardHtml(t, d, 'data-anti-key', k, !!anti[k])).join('');
+    $('evGrid').innerHTML = EV_DEFS.map(([k, t, d]) => swCardHtml(t, d, 'data-ev-key', k, !!evs[k])).join('');
     $('gfBadWords').value = (anti.badWords || []).join(', ');
-    $('gfBwOn').checked = !!anti.antiBadWord;
   }
 
-  function syncGrpFromCompact(r) {
+  function syncGrpFromResp(r) {
     if (!r || !r.groupId) return;
     const g = grpCache.find(x => String(x.id) === String(r.groupId));
     if (g) {
-      g.botOn = !!r.botOn;
+      if (typeof r.botOn === 'boolean') g.botOn = r.botOn;
       if (r.anti) g.anti = r.anti;
       if (r.events) g.events = r.events;
     }
+    if (typeof r.dlAuto === 'boolean') { if (r.dlAuto) dlAutoSet.add(String(r.groupId)); else dlAutoSet.delete(String(r.groupId)); }
+    if (typeof r.isSlientAll === 'boolean') muteAllMap[String(r.groupId)] = r.isSlientAll;
     renderSelectedGroup();
   }
 
+  function loadMembers() {
+    const gid = $('featGrpSel').value; if (!gid) return;
+    const q = $('memSearch').value.trim();
+    req('group.members.list', botArg({groupId: gid, filter: curMemFilter, q, limit: 100})).then(r => {
+      if (!r) return;
+      const list = r.members || [];
+      $('memRows').innerHTML = list.map(m => {
+        const av = m.avatar ? `<img class="av" src="${esc(m.avatar)}" alt="">` : '';
+        const role = m.groupRole === 'owner' ? '<span class="warn">Trưởng nhóm</span>' : (m.groupRole === 'deputy' ? '<span class="ok">Phó nhóm</span>' : 'Thành viên');
+        return `<tr>
+          <td><div class="row">${av}<div><b>${esc(m.name)}</b><div class="mu" style="font-size:11px">${esc(m.uid)}</div></div></div></td>
+          <td>${role}</td><td>${esc(m.msgCount || 0)}</td><td>${esc(m.botRoleLabel || 'Bình thường')}</td>
+          <td class="row">
+            <button class="sm p" data-mact="${m.isAdmin ? 'remove_admin' : 'add_admin'}" data-muid="${esc(m.uid)}">${m.isAdmin ? '-Admin' : '+Admin'}</button>
+            <button class="sm d" data-mact="${m.isBlocked ? 'unblock_bot' : 'block_bot'}" data-muid="${esc(m.uid)}">${m.isBlocked ? 'Mở chặn' : 'Chặn'}</button>
+            <button class="sm w" data-mact="mute" data-muid="${esc(m.uid)}">Mute</button>
+            <button class="sm g" data-mact="bypass" data-muid="${esc(m.uid)}">+Bypass</button>
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="5" class="mu">Không có thành viên (thử bấm "Tải tên TV box này").</td></tr>';
+    });
+  }
+
+  // --- FEATURES TAB ---
+  function loadFeatures() {
+    req('features.get', botArg()).then(r => {
+      if (!r) return;
+      const gs = r.globalSettings || {}, st = r.style || {};
+      $('globalFeatGrid').innerHTML = GLOBAL_FEATS.map(([k, t, d]) => {
+        const on = k === 'repReact' ? !!(r.repReact && r.repReact.enabled) : !!gs[k];
+        return swCardHtml(t, d, 'data-feat', k, on);
+      }).join('');
+      $('styleGrid').innerHTML = STYLE_DEFS.map(([k, t, d]) => swCardHtml(t, d, 'data-style', k, !!st[k])).join('');
+      $('stTitleSz').value = st.titleFontSize || 12;
+      $('stBodySz').value = st.bodyFontSize || 12;
+      dlAutoSet = new Set((r.dlAuto || []).map(String));
+      if (r.antiThresholds) $('antiThVal').value = r.antiThresholds.kickThreshold || 7;
+      fOut('features.get (' + (r.author_id || '') + ')', {activeGroups: r.activeGroupsCount, commands: `${r.totalCommands - r.disabledCommandsCount}/${r.totalCommands}`, maintenance: (r.maintenance || []).length});
+    });
+  }
+
+  function loadCmds() {
+    req('bot.commands', botArg()).then(r => { cmdCache = (r && r.commands) || []; renderCmdList(); });
+  }
+
   function renderCmdList() {
-    const q = ($('cmdSearch').value || '').trim().toLowerCase();
-    const list = q ? cmdCache.filter(c => String(c.name || '').toLowerCase().includes(q) || (c.alias || []).some(a => String(a).toLowerCase().includes(q))) : cmdCache;
+    const q = ($('cmdSearch').value || '').trim().toLowerCase(), flt = $('cmdFilter').value;
+    const list = cmdCache.filter(c => {
+      if (flt === 'on' && c.status === false) return false;
+      if (flt === 'off' && c.status !== false) return false;
+      if (flt === 'maint' && !c.maintenance) return false;
+      if (!q) return true;
+      return String(c.name || '').toLowerCase().includes(q) || (c.alias || []).some(a => String(a).toLowerCase().includes(q));
+    });
     $('cmdCount').textContent = `${list.length}/${cmdCache.length} lệnh`;
     if (!list.length) { $('cmdListBox').innerHTML = '<div class="mu" style="padding:10px">Không có lệnh phù hợp.</div>'; return; }
-    $('cmdListBox').innerHTML = list.slice(0, 120).map(c => {
-      const on = c.status !== false;
-      const mt = !!c.maintenance;
+    $('cmdListBox').innerHTML = list.slice(0, 150).map(c => {
+      const on = c.status !== false, mt = !!c.maintenance, perm = Number(c.permission || 0);
+      const pOpts = [0,1,2,3,4,5,6].map(p => `<option value="${p}" ${perm === p ? 'selected' : ''}>P${p}</option>`).join('');
       return `<div class="cmdRow">
-        <span><b>${esc(c.name)}</b> <span class="mu">P${esc(c.permission || 0)}${c.alias && c.alias.length ? ' • ' + esc(c.alias.join(',')) : ''}</span></span>
+        <span><b>${esc(c.name)}</b> <span class="mu">${c.alias && c.alias.length ? '(' + esc(c.alias.join(', ')) + ')' : ''}</span></span>
         <span class="row">
-          <button class="sm ${mt ? 'w' : ''}" data-cmd-maint="${esc(c.name)}" data-en="${mt ? '0' : '1'}">${mt ? 'Đang bảo trì' : 'Bảo trì'}</button>
+          <select class="sm" data-cmd-perm="${esc(c.name)}" style="padding:2px 4px;font-size:11px">${pOpts}</select>
+          <button class="sm ${mt ? 'w' : ''}" data-cmd-maint="${esc(c.name)}" data-en="${mt ? '0' : '1'}">${mt ? 'Bảo trì: BẬT' : 'Bảo trì'}</button>
           <button class="sm ${on ? 'g' : 'd'}" data-cmd-tog="${esc(c.name)}" data-st="${on ? '0' : '1'}">${on ? 'BẬT' : 'TẮT'}</button>
         </span>
       </div>`;
@@ -766,17 +946,12 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   // --- DOCS TAB ---
   function loadDocs(force) {
     if (docsCache && !force) { renderDocs(); return; }
-    req('api.docs').then(r => {
-      if (!r) return;
-      docsCache = r;
-      renderDocs();
-    });
+    req('api.docs').then(r => { if (!r) return; docsCache = r; renderDocs(); });
   }
 
   function renderDocs() {
     if (!docsCache) return;
-    const conn = docsCache.connection || {};
-    const eps = conn.endpoints || [];
+    const conn = docsCache.connection || {}, eps = conn.endpoints || [];
     $('docsEndpoints').innerHTML =
       `<div class="kv"><span class="mu">HTTP Base</span><code>${esc(conn.http_base || '')}</code><button class="sm" data-copy="${esc(conn.http_base || '')}">Copy</button></div>` +
       `<div class="kv"><span class="mu">WebSocket URL</span><code>${esc(conn.ws_url || '')}</code><button class="sm" data-copy="${esc(conn.ws_url || '')}">Copy</button></div>` +
@@ -809,7 +984,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
       return String(o.op).toLowerCase().includes(q) || String(o.title).toLowerCase().includes(q) || String(o.description).toLowerCase().includes(q);
     });
     $('opsCount').textContent = String(list.length);
-    $('opsListBox').innerHTML = list.map((o, idx) => {
+    $('opsListBox').innerHTML = list.map(o => {
       const exStr = JSON.stringify(o.example ? o.example.d : {});
       return `<div class="opItem">
         <div class="opHead">
@@ -828,31 +1003,18 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.onopen = () => {
-      retry = 1000;
-      $('dot').classList.add('on');
-      $('conn').textContent = 'Online';
+      retry = 1000; $('dot').classList.add('on'); $('conn').textContent = 'Online';
       if (liveOn) req('sub', {channels: ['msg', 'out', 'event']});
     };
     ws.onmessage = ev => {
-      let m;
-      try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (m.id && pend[m.id]) {
-        const p = pend[m.id];
-        delete pend[m.id];
-        if (m.ok) p.res(m.d); else p.rej(m.e || 'error');
-        return;
-      }
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.id && pend[m.id]) { const p = pend[m.id]; delete pend[m.id]; if (m.ok) p.res(m.d); else p.rej(m.e || 'error'); return; }
       if (m.ev === 'welcome' && m.d) {
         if (m.d.status) setStatus(m.d.status);
         if (m.d.qr) setQr(m.d.qr);
         if (m.d.bots) renderBots(m.d.bots);
-        if (m.d.items) {
-          const f = $('feed');
-          f.innerHTML = '';
-          m.d.items.slice().reverse().forEach(pushFeed);
-        }
-        loadApiCfg();
-        loadIconCfg();
+        if (m.d.items) { const f = $('feed'); f.innerHTML = ''; m.d.items.slice().reverse().forEach(pushFeed); }
+        loadApiCfg(); loadIconCfg(); loadAdv();
       } else if (m.ev === 'qr') setQr(m.d);
       else if (m.ev === 'status') setStatus(m.d);
       else if (m.ev === 'msg' || m.ev === 'out' || m.ev === 'event') pushFeed(m.d);
@@ -860,217 +1022,192 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
     };
     ws.onclose = () => {
       if (!loggedIn) return;
-      $('dot').classList.remove('on');
-      $('conn').textContent = 'Reconnecting...';
-      retryTimer = setTimeout(connect, retry);
-      retry = Math.min(15000, retry * 1.7);
+      $('dot').classList.remove('on'); $('conn').textContent = 'Reconnecting...';
+      retryTimer = setTimeout(connect, retry); retry = Math.min(15000, retry * 1.7);
     };
+  }
+
+  function reloadForActiveAccount() {
+    if (!loggedIn) return;
+    renderBotSelector(botsCache);
+    loadIconCfg(); loadAdv(); loadBg();
+    multiSel.clear(); grpCache = []; cmdCache = [];
+    if ($('tab-groups').classList.contains('active')) { loadFeaturesLight(); loadGroupListForFeat(); }
+    if ($('tab-features').classList.contains('active')) { loadFeatures(); loadCmds(); }
   }
 
   // Static listeners (CSP nonce-safe, zero inline handlers)
   $('loginForm').addEventListener('submit', doLogin);
   $('btnWebLogout').addEventListener('click', doLogout);
-  $('activeBot').addEventListener('change', () => {
-    if (!loggedIn) return;
-    loadIconCfg(); loadAdv();
-    if ($('tab-features').classList.contains('active')) { loadFeatures(); loadGroupListForFeat(); }
+  $('activeBot').addEventListener('change', reloadForActiveAccount);
+  $('btnCopyAcctToggle').addEventListener('click', () => $('copyAcctPanel').classList.toggle('open'));
+  $('btnCopyAcctDo').addEventListener('click', () => {
+    const dst = $('copyDstBot').value, src = selBot();
+    if (!src || !dst) { alert('Cần chọn 2 tài khoản Zalo khác nhau!'); return; }
+    req('account.settings.copy', {
+      from_author_id: src, to_author_id: dst,
+      copyGlobal: $('cpGlobal').checked, copyStyle: $('cpStyle').checked,
+      copyThresholds: $('cpTh').checked, copyAdv: $('cpAdv').checked, copyAcl: $('cpAcl').checked
+    }).then(r => { out('account.settings.copy', r); $('copyAcctPanel').classList.remove('open'); });
   });
   document.querySelectorAll('.tabBtn').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
   // Control tab
   $('btnQrStart').addEventListener('click', () => req('qr.start', {force: true}));
   $('btnQrCancel').addEventListener('click', () => req('qr.cancel'));
-  $('btnLogoutAll').addEventListener('click', () => {
-    if (confirm('Xoá hết tài khoản Zalo & cookie để quét QR mới?')) {
-      req('bot.logout', {start_qr: true}).then(() => { req('bot.list'); req('status'); });
-    }
-  });
+  $('btnLogoutAll').addEventListener('click', () => { if (confirm('Xoá hết tài khoản Zalo & cookie để quét QR mới?')) req('bot.logout', {start_qr: true}).then(() => { req('bot.list'); req('status'); }); });
   $('btnExportSession').addEventListener('click', () => {
-    const pw = prompt('Nhập lại mật khẩu quản trị để xuất backup:');
-    if (!pw) return;
-    req('session.export', {password: pw}).then(r => {
-      if (r && r.b64) $('apiOut').textContent = 'SESSION_JSON_B64=\n' + r.b64;
-    });
+    const pw = prompt('Nhập lại mật khẩu quản trị để xuất backup:'); if (!pw) return;
+    req('session.export', {password: pw}).then(r => { if (r && r.b64) $('apiOut').textContent = 'SESSION_JSON_B64=\n' + r.b64; });
   });
   $('btnBotRefresh').addEventListener('click', () => req('bot.list'));
-  $('btnSendZalo').addEventListener('click', () => {
-    req('zalo.send', botArg({threadId: $('tid').value.trim(), threadType: $('ttype').value, text: $('msg').value}))
-      .then(r => { $('apiOut').textContent = JSON.stringify(r, null, 2); });
-  });
+  $('btnSendZalo').addEventListener('click', () => req('zalo.send', botArg({threadId: $('tid').value.trim(), threadType: $('ttype').value, text: $('msg').value})).then(r => out('zalo.send', r)));
   $('btnCallZalo').addEventListener('click', () => {
-    let kw = {};
-    try { kw = $('kwargs').value.trim() ? JSON.parse($('kwargs').value) : {}; }
-    catch (e) { $('apiOut').textContent = 'JSON kwargs lỗi'; return; }
-    req('zalo.call', botArg({method: $('method').value.trim(), kwargs: kw}))
-      .then(r => { $('apiOut').textContent = JSON.stringify(r, null, 2); });
+    let kw = {}; try { kw = $('kwargs').value.trim() ? JSON.parse($('kwargs').value) : {}; } catch (e) { $('apiOut').textContent = 'JSON kwargs lỗi'; return; }
+    req('zalo.call', botArg({method: $('method').value.trim(), kwargs: kw})).then(r => out('zalo.call', r));
   });
   $('btnLoadAdv').addEventListener('click', loadAdv);
   $('btnAdvBroadcast').addEventListener('click', () => req('adv.broadcast', botArg()).then(r => out('adv.broadcast', r)));
+  $('advOn').addEventListener('change', () => setCardOn('scAdvOn', $('advOn').checked));
+  $('advTextOn').addEventListener('change', () => setCardOn('scAdvTxt', $('advTextOn').checked));
+  $('advCardOn').addEventListener('change', () => setCardOn('scAdvCard', $('advCardOn').checked));
   $('btnSaveAdv').addEventListener('click', () => {
-    req('adv.update', botArg({on: $('advOn').checked, interval_min: parseInt($('advInt').value || '60', 10), content: $('advText').value, compact: true}))
-      .then(r => out('adv.update', (r && r.adv) || r));
+    req('adv.update', botArg({
+      on: $('advOn').checked, text_enabled: $('advTextOn').checked,
+      interval_min: parseInt($('advInt').value || '60', 10),
+      mode: $('advMode').value, content: $('advText').value,
+      card: {enabled: $('advCardOn').checked, user_id: $('advCardUid').value.trim(), phone: $('advCardPhone').value.trim(), message: $('advCardMsg').value},
+      compact: true
+    })).then(r => out('adv.update', r));
   });
   $('btnLoadAdvGroups').addEventListener('click', () => req('adv.groups.list', botArg()).then(renderAdvGroups));
   $('btnAdvAllOn').addEventListener('click', () => req('adv.groups.update', botArg({selectAll: true})).then(renderAdvGroups));
   $('btnAdvAllOff').addEventListener('click', () => req('adv.groups.update', botArg({clearAll: true})).then(renderAdvGroups));
+  $('bgScope').addEventListener('change', loadBg);
   $('btnUploadBg').addEventListener('click', () => {
-    const f = $('bgFile').files[0];
-    if (!f) { out('bg.set', {error: 'Chọn file ảnh trước'}); return; }
+    const f = $('bgFile').files[0]; if (!f) { out('bg.set', {error: 'Chọn file ảnh trước'}); return; }
     const rd = new FileReader();
-    rd.onload = () => req('bg.set', {image_b64: rd.result}).then(r => { out('bg.set', r); loadBg(); });
+    rd.onload = () => req('bg.set', botArg({scope: $('bgScope').value, image_b64: rd.result})).then(r => { out('bg.set', r); loadBg(); });
     rd.readAsDataURL(f);
   });
-  $('btnResetBg').addEventListener('click', () => req('bg.reset').then(r => { out('bg.reset', r); loadBg(); }));
+  $('btnResetBg').addEventListener('click', () => req('bg.reset', botArg({scope: $('bgScope').value})).then(r => { out('bg.reset', r); loadBg(); }));
   $('btnLoadBg').addEventListener('click', loadBg);
-  $('btnApplyRole').addEventListener('click', () => {
-    req('user.role.action', botArg({uid: $('roleUid').value.trim(), action: $('roleAct').value, compact: true}))
-      .then(r => out('user.role.action', (r && r.globalSettings) || r));
-  });
-  $('btnDashboard').addEventListener('click', () => req('bot.dashboard', botArg({lite: true})).then(r => out('bot.dashboard', r)));
   $('apiMasterBtn').addEventListener('click', () => req('api.config.update', {enabled: !apiEnabled}).then(renderApiCfg));
-  $('btnSaveIconCfg').addEventListener('click', () => {
-    req('icon.settings.update', botArg({cmdAutoReact: $('cmdReactOn').checked, cmdReactIcon: $('cmdReactIcon').value}))
-      .then(r => out('icon.settings.update', r));
+  $('cmdReactOn').addEventListener('change', () => setCardOn('scCmdReact', $('cmdReactOn').checked));
+  $('btnSaveIconCfg').addEventListener('click', () => req('icon.settings.update', botArg({cmdAutoReact: $('cmdReactOn').checked, cmdReactIcon: $('cmdReactIcon').value})).then(r => out('icon.settings.update', r)));
+  $('btnSendIcon').addEventListener('click', () => req('zalo.react', botArg({threadId: $('rTid').value.trim(), msgId: $('rMid').value.trim(), cliMsgId: $('rCid').value.trim(), icon: $('rIcon').value.trim() || '/-heart'})).then(r => out('zalo.react', r)));
+  $('liveBtn').addEventListener('click', () => { liveOn = !liveOn; $('liveBtn').textContent = liveOn ? 'Live: BẬT' : 'Live: TẮT'; $('liveBtn').className = liveOn ? 'g' : ''; req(liveOn ? 'sub' : 'unsub', {channels: ['msg', 'out', 'event']}); });
+  $('btnLoadStore').addEventListener('click', () => req('data.list', {limit: 60}).then(r => { const f = $('feed'); f.innerHTML = ''; ((r && r.items) || []).reverse().forEach(pushFeed); }));
+  $('btnClearStore').addEventListener('click', () => { if (confirm('Xoá toàn bộ JSON store?')) req('data.clear').then(() => { $('feed').innerHTML = '<div class="mu">Đã xoá</div>'; req('status'); }); });
+
+  // Groups tab
+  $('btnGrpListLoad').addEventListener('click', loadGroupListForFeat);
+  $('btnSysSyncGroups').addEventListener('click', () => req('group.sync', botArg()).then(r => { gOut('group.sync', {synced: r && r.synced_count, members: r && r.synced_members}); loadGroupListForFeat(); }));
+  $('grpFilter').addEventListener('input', () => { renderGroupDropdown(); renderSelectedGroup(); });
+  $('featGrpSel').addEventListener('change', () => { renderSelectedGroup(); });
+  $('btnMultiBoxToggle').addEventListener('click', () => { $('multiBoxPanel').classList.toggle('open'); renderMultiBoxList(); });
+  $('btnMultiSelAll').addEventListener('click', () => { grpCache.forEach(g => multiSel.add(String(g.id))); renderMultiBoxList(); });
+  $('btnMultiClear').addEventListener('click', () => { multiSel.clear(); renderMultiBoxList(); });
+  $('multiBoxList').addEventListener('change', ev => {
+    const inp = ev.target.closest('input[data-mbox]'); if (!inp) return;
+    if (inp.checked) multiSel.add(inp.dataset.mbox); else multiSel.delete(inp.dataset.mbox);
+    $('multiCnt').textContent = `${multiSel.size} box`;
   });
-  $('btnSendIcon').addEventListener('click', () => {
-    req('zalo.react', botArg({
-      threadId: $('rTid').value.trim(), msgId: $('rMid').value.trim(),
-      cliMsgId: $('rCid').value.trim(), icon: $('rIcon').value.trim() || '/-heart'
-    })).then(r => out('zalo.react', r));
+  $('btnMultiCopy').addEventListener('click', () => {
+    const src = $('featGrpSel').value, targets = Array.from(multiSel);
+    if (!src || !targets.length) { alert('Chọn Box nguồn và tích ít nhất 1 Box đích!'); return; }
+    req('group.settings.copy', botArg({fromGroupId: src, toGroupIds: targets})).then(r => { gOut('group.settings.copy', r); loadGroupListForFeat(); });
   });
-  $('liveBtn').addEventListener('click', () => {
-    liveOn = !liveOn;
-    $('liveBtn').textContent = liveOn ? 'Live: BẬT' : 'Live: TẮT';
-    $('liveBtn').className = liveOn ? 'g' : '';
-    req(liveOn ? 'sub' : 'unsub', {channels: ['msg', 'out', 'event']});
+  $('gfBotOn').addEventListener('change', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.bot.toggle', botArg({groupId: gid, enabled: $('gfBotOn').checked})).then(r => { const g = grpCache.find(x => String(x.id) === gid); if (g) g.botOn = $('gfBotOn').checked; setCardOn('scBotOn', $('gfBotOn').checked); gOut('group.bot.toggle', r); }); });
+  $('gfDlAuto').addEventListener('change', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.dlauto.toggle', botArg({groupId: gid, enabled: $('gfDlAuto').checked})).then(r => { if ($('gfDlAuto').checked) dlAutoSet.add(gid); else dlAutoSet.delete(gid); setCardOn('scDlAuto', $('gfDlAuto').checked); gOut('group.dlauto.toggle', r); }); });
+  $('gfTestMode').addEventListener('change', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.anti.set', botArg({groupId: gid, shield: 'testMode', enabled: $('gfTestMode').checked})).then(r => { syncGrpFromResp(r); gOut('testMode', r); }); });
+  $('gfMuteAll').addEventListener('change', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.mute.set', botArg({groupId: gid, action: $('gfMuteAll').checked ? 'mute_all' : 'unmute_all'})).then(r => { muteAllMap[gid] = $('gfMuteAll').checked; setCardOn('scMuteAll', $('gfMuteAll').checked); gOut('group.mute.set', r); }); });
+  $('antiGrid').addEventListener('change', ev => {
+    const inp = ev.target.closest('input[data-anti-key]'); if (!inp) return;
+    const gid = $('featGrpSel').value; if (!gid) return;
+    req('group.anti.set', botArg({groupId: gid, shield: inp.dataset.antiKey, enabled: inp.checked})).then(r => { syncGrpFromResp(r); gOut('group.anti.set', r); });
   });
-  $('btnLoadStore').addEventListener('click', () => {
-    req('data.list', {limit: 60}).then(r => {
-      const f = $('feed'); f.innerHTML = '';
-      ((r && r.items) || []).reverse().forEach(pushFeed);
-    });
+  $('evGrid').addEventListener('change', ev => {
+    const inp = ev.target.closest('input[data-ev-key]'); if (!inp) return;
+    const gid = $('featGrpSel').value; if (!gid) return;
+    req('group.events.set', botArg({groupId: gid, event: inp.dataset.evKey, enabled: inp.checked})).then(r => { syncGrpFromResp(r); gOut('group.events.set', r); });
   });
-  $('btnClearStore').addEventListener('click', () => {
-    if (confirm('Xoá toàn bộ JSON store?')) {
-      req('data.clear').then(() => { $('feed').innerHTML = '<div class="mu">Đã xoá</div>'; req('status'); });
-    }
+  $('btnAntiAllOn').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.anti.toggle_all', botArg({groupId: gid, enabled: true, compact: true})).then(r => { syncGrpFromResp(r); gOut('anti.toggle_all', r); }); });
+  $('btnAntiAllOff').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.anti.toggle_all', botArg({groupId: gid, enabled: false, compact: true})).then(r => { syncGrpFromResp(r); gOut('anti.toggle_all', r); }); });
+  $('btnAntiMultiOn').addEventListener('click', () => {
+    const targets = Array.from(multiSel); if (!targets.length) { alert('Hãy mở Multi-Box và tích chọn nhóm!'); return; }
+    req('group.batch.update', botArg({groupIds: targets, botOn: true, anti: {antiUrl: true, antiQR: true, antiSpam: true, antiCard: true}})).then(r => { gOut('group.batch.update', r); loadGroupListForFeat(); });
+  });
+  $('btnEvAllOn').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.events.toggle_all', botArg({groupId: gid, enabled: true, compact: true})).then(r => { syncGrpFromResp(r); gOut('events.toggle_all', r); }); });
+  $('btnEvAllOff').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.events.toggle_all', botArg({groupId: gid, enabled: false, compact: true})).then(r => { syncGrpFromResp(r); gOut('events.toggle_all', r); }); });
+  $('btnSaveBw').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.badwords.update', botArg({groupId: gid, words: $('gfBadWords').value, compact: true})).then(r => { syncGrpFromResp(r); gOut('badwords', r); }); });
+  $('btnAntiThSave').addEventListener('click', () => req('anti.threshold.set', botArg({threshold: parseInt($('antiThVal').value || '7', 10)})).then(r => gOut('anti.threshold.set', r)));
+  $('btnAntiThAll').addEventListener('click', () => req('anti.threshold.set', botArg({threshold: parseInt($('antiThVal').value || '7', 10), applyAll: true})).then(r => gOut('anti.threshold.set', r)));
+  $('btnViolList').addEventListener('click', () => req('group.violations.list', botArg({groupId: $('featGrpSel').value || ''})).then(r => gOut('violations', r)));
+  $('btnViolClearGrp').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.violations.clear', botArg({groupId: gid})).then(r => gOut('violations.clear', r)); });
+  $('btnViolClearAll').addEventListener('click', () => { if (confirm('Xoá toàn bộ vi phạm Anti của Acc này?')) req('group.violations.clear', botArg({all: true})).then(r => gOut('violations.clear', r)); });
+  $('btnMemLoad').addEventListener('click', loadMembers);
+  $('btnMemSync').addEventListener('click', () => { const gid = $('featGrpSel').value; if (!gid) return; req('group.members.sync', botArg({groupId: gid, max_fetch: 120})).then(r => { gOut('members.sync', r); loadMembers(); }); });
+  $('memSearch').addEventListener('input', () => { if ($('featGrpSel').value) loadMembers(); });
+  $('memFilters').addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-mf]'); if (!b) return;
+    curMemFilter = b.dataset.mf;
+    $('memFilters').querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.mf === curMemFilter));
+    loadMembers();
+  });
+  $('memRows').addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-mact]'); if (!b) return;
+    const act = b.dataset.mact, muid = b.dataset.muid, gid = $('featGrpSel').value;
+    if (act === 'mute') req('group.mute.set', botArg({groupId: gid, uid: muid, action: 'mute', duration_sec: 3600})).then(r => gOut('mute', r));
+    else if (act === 'bypass') req('group.acl.set', botArg({uid: muid, action: 'grant', flag: 'bypass'})).then(r => gOut('acl', r));
+    else req('user.role.action', botArg({uid: muid, action: act, compact: true})).then(() => loadMembers());
   });
 
-  // Features tab listeners
+  // Features tab
   $('btnFeatRefresh').addEventListener('click', loadFeatures);
-  document.querySelectorAll('input[data-feat]').forEach(inp => {
-    inp.addEventListener('change', () => {
-      req('features.toggle', botArg({feature: inp.dataset.feat, enabled: inp.checked})).then(r => fOut('features.toggle', r));
-    });
+  $('globalFeatGrid').addEventListener('change', ev => {
+    const inp = ev.target.closest('input[data-feat]'); if (!inp) return;
+    req('features.toggle', botArg({feature: inp.dataset.feat, enabled: inp.checked})).then(r => { inp.closest('.swCard').classList.toggle('on', inp.checked); fOut('features.toggle', r); });
   });
-  document.querySelectorAll('input[data-style]').forEach(inp => {
-    inp.addEventListener('change', () => {
-      const p = {}; p[inp.dataset.style] = inp.checked;
-      req('bot.style.update', botArg(p)).then(r => fOut('bot.style.update', r));
-    });
+  $('styleGrid').addEventListener('change', ev => {
+    const inp = ev.target.closest('input[data-style]'); if (!inp) return;
+    const p = {}; p[inp.dataset.style] = inp.checked;
+    req('bot.style.update', botArg(p)).then(r => { inp.closest('.swCard').classList.toggle('on', inp.checked); fOut('bot.style.update', r); });
   });
-  $('btnSysSyncGroups').addEventListener('click', () => req('group.sync', botArg()).then(r => { fOut('group.sync', {synced: r && r.synced_count, members: r && r.synced_members}); loadGroupListForFeat(); }));
+  $('btnSaveStyleSz').addEventListener('click', () => req('bot.style.update', botArg({titleFontSize: parseInt($('stTitleSz').value || '12', 10), bodyFontSize: parseInt($('stBodySz').value || '12', 10)})).then(r => fOut('style', r)));
   $('btnSysClearCache').addEventListener('click', () => req('system.cache.clear', {}).then(r => fOut('system.cache.clear', r)));
   $('btnSysTursoPush').addEventListener('click', () => req('system.turso.sync', botArg({action: 'push'})).then(r => fOut('system.turso.sync', r)));
   $('btnSysHealth').addEventListener('click', () => req('system.health', {}).then(r => fOut('system.health', r)));
-  $('btnAntiThSave').addEventListener('click', () => req('anti.threshold.set', botArg({threshold: parseInt($('antiThVal').value || '7', 10)})).then(r => fOut('anti.threshold.set', r)));
-  $('btnAntiThAll').addEventListener('click', () => req('anti.threshold.set', botArg({threshold: parseInt($('antiThVal').value || '7', 10), applyAll: true})).then(r => fOut('anti.threshold.set', r)));
+  $('btnTopGlobal').addEventListener('click', () => req('group.chat.top', botArg({n: 15})).then(r => fOut('group.chat.top', r)));
+  $('btnApplyRole').addEventListener('click', () => req('user.role.action', botArg({uid: $('roleUid').value.trim(), action: $('roleAct').value, compact: true})).then(r => fOut('user.role.action', r)));
   $('btnAclLoad').addEventListener('click', () => req('group.acl.list', botArg()).then(r => {
     const ents = (r && r.entries) || [];
     $('aclBox').innerHTML = ents.map(e => `<div class="fi"><b>${esc(e.name || e.uid)}</b> <span class="mu">(${esc(e.uid)})</span> <span class="ok">${esc((e.flags || []).join(','))}</span></div>`).join('') || '<div class="mu">Trống</div>';
   }));
-  $('btnAclGrant').addEventListener('click', () => req('group.acl.set', botArg({uid: $('aclUid').value.trim(), action: 'grant', flag: 'bypass'})).then(r => fOut('group.acl.set', r)));
-  $('btnAclRevoke').addEventListener('click', () => req('group.acl.set', botArg({uid: $('aclUid').value.trim(), action: 'revoke', flag: 'bypass'})).then(r => fOut('group.acl.set', r)));
-  $('btnViolList').addEventListener('click', () => req('group.violations.list', botArg({groupId: $('featGrpSel').value || ''})).then(r => fOut('group.violations.list', r)));
-  $('btnViolClearAll').addEventListener('click', () => {
-    if (confirm('Xoá toàn bộ dữ liệu vi phạm Anti?')) req('group.violations.clear', botArg({all: true})).then(r => fOut('group.violations.clear', r));
-  });
-  $('btnGrpListLoad').addEventListener('click', loadGroupListForFeat);
-  $('featGrpSel').addEventListener('change', renderSelectedGroup);
-  $('gfBotOn').addEventListener('change', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('group.bot.toggle', botArg({groupId: gid, enabled: $('gfBotOn').checked})).then(r => {
-      const g = grpCache.find(x => String(x.id) === gid); if (g) g.botOn = $('gfBotOn').checked;
-      fOut('group.bot.toggle', r);
-    });
-  });
-  $('gfDlAuto').addEventListener('change', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('group.dlauto.toggle', botArg({groupId: gid, enabled: $('gfDlAuto').checked})).then(r => {
-      if ($('gfDlAuto').checked) dlAutoSet.add(gid); else dlAutoSet.delete(gid);
-      fOut('group.dlauto.toggle', r);
-    });
-  });
-  $('gfTestMode').addEventListener('change', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('features.toggle', botArg({feature: 'testMode', groupId: gid, enabled: $('gfTestMode').checked})).then(r => { syncGrpFromCompact(r); fOut('testMode', r); });
-  });
-  $('gfMuteAll').addEventListener('change', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('group.mute.set', botArg({groupId: gid, action: $('gfMuteAll').checked ? 'mute_all' : 'unmute_all'})).then(r => {
-      muteAllMap[gid] = $('gfMuteAll').checked; fOut('group.mute.set', r);
-    });
-  });
-  $('btnAntiAllOn').addEventListener('click', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('group.anti.toggle_all', botArg({groupId: gid, enabled: true, compact: true})).then(syncGrpFromCompact);
-  });
-  $('btnAntiAllOff').addEventListener('click', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('group.anti.toggle_all', botArg({groupId: gid, enabled: false, compact: true})).then(syncGrpFromCompact);
-  });
-  $('btnEvAllOn').addEventListener('click', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('group.events.toggle_all', botArg({groupId: gid, enabled: true, compact: true})).then(syncGrpFromCompact);
-  });
-  $('btnEvAllOff').addEventListener('click', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('group.events.toggle_all', botArg({groupId: gid, enabled: false, compact: true})).then(syncGrpFromCompact);
-  });
-  $('btnSaveBw').addEventListener('click', () => {
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('group.badwords.update', botArg({groupId: gid, words: $('gfBadWords').value, enabled: $('gfBwOn').checked, compact: true})).then(r => { syncGrpFromCompact(r); fOut('badwords', r); });
-  });
-  $('antiChips').addEventListener('click', ev => {
-    const b = ev.target.closest('button[data-anti-key]'); if (!b) return;
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('features.toggle', botArg({feature: b.dataset.antiKey, groupId: gid, enabled: b.dataset.on === '1'})).then(syncGrpFromCompact);
-  });
-  $('evChips').addEventListener('click', ev => {
-    const b = ev.target.closest('button[data-ev-key]'); if (!b) return;
-    const gid = $('featGrpSel').value; if (!gid) return;
-    req('features.toggle', botArg({feature: b.dataset.evKey, groupId: gid, enabled: b.dataset.on === '1'})).then(syncGrpFromCompact);
-  });
-  $('btnCmdLoad').addEventListener('click', () => req('bot.commands', botArg()).then(r => { cmdCache = (r && r.commands) || []; renderCmdList(); }));
+  $('btnAclGrant').addEventListener('click', () => req('group.acl.set', botArg({uid: $('aclUid').value.trim(), action: 'grant', flag: 'bypass'})).then(r => fOut('acl', r)));
+  $('btnAclRevoke').addEventListener('click', () => req('group.acl.set', botArg({uid: $('aclUid').value.trim(), action: 'revoke', flag: 'bypass'})).then(r => fOut('acl', r)));
+  $('btnDashboard').addEventListener('click', () => req('bot.dashboard', botArg({lite: true})).then(r => fOut('bot.dashboard', r)));
+  $('btnCmdLoad').addEventListener('click', loadCmds);
+  $('btnCmdAllOn').addEventListener('click', () => req('bot.commands.bulk', botArg({all: true, status: true})).then(loadCmds));
+  $('btnCmdAllOff').addEventListener('click', () => { if (confirm('Tắt toàn bộ lệnh trên acc này?')) req('bot.commands.bulk', botArg({all: true, status: false})).then(loadCmds); });
   $('cmdSearch').addEventListener('input', renderCmdList);
+  $('cmdFilter').addEventListener('change', renderCmdList);
+  $('cmdListBox').addEventListener('change', ev => {
+    const sel = ev.target.closest('select[data-cmd-perm]'); if (!sel) return;
+    req('bot.command.permission', botArg({name: sel.dataset.cmdPerm, permission: parseInt(sel.value, 10)})).then(r => fOut('command.permission', r));
+  });
   $('cmdListBox').addEventListener('click', ev => {
     const bt = ev.target.closest('button[data-cmd-tog]');
-    if (bt) {
-      const name = bt.dataset.cmdTog, st = bt.dataset.st === '1';
-      req('bot.command.toggle', botArg({name, status: st})).then(r => {
-        if (!r) return;
-        const c = cmdCache.find(x => x.name === name); if (c) c.status = st; renderCmdList();
-      });
-      return;
-    }
+    if (bt) { const name = bt.dataset.cmdTog, st = bt.dataset.st === '1'; req('bot.command.toggle', botArg({name, status: st})).then(r => { if (!r) return; const c = cmdCache.find(x => x.name === name); if (c) c.status = st; renderCmdList(); }); return; }
     const bm = ev.target.closest('button[data-cmd-maint]');
-    if (bm) {
-      const name = bm.dataset.cmdMaint, en = bm.dataset.en === '1';
-      req('bot.command.maintenance', botArg({name, enabled: en})).then(r => {
-        if (!r) return;
-        const c = cmdCache.find(x => x.name === name); if (c) c.maintenance = en; renderCmdList();
-      });
-    }
+    if (bm) { const name = bm.dataset.cmdMaint, en = bm.dataset.en === '1'; req('bot.command.maintenance', botArg({name, enabled: en})).then(r => { if (!r) return; const c = cmdCache.find(x => x.name === name); if (c) c.maintenance = en; renderCmdList(); }); }
   });
 
-  // Docs tab listeners
+  // Docs tab
   $('btnDocsReload').addEventListener('click', () => loadDocs(true));
   document.querySelectorAll('button[data-snip]').forEach(b => b.addEventListener('click', () => { curSnip = b.dataset.snip; renderSnippet(); }));
   $('btnCopySnip').addEventListener('click', () => copyText($('docsSnippet').textContent, $('btnCopySnip')));
-  $('docsEndpoints').addEventListener('click', ev => {
-    const b = ev.target.closest('button[data-copy]');
-    if (b) copyText(b.dataset.copy, b);
-  });
+  $('docsEndpoints').addEventListener('click', ev => { const b = ev.target.closest('button[data-copy]'); if (b) copyText(b.dataset.copy, b); });
   $('opsSearch').addEventListener('input', renderOpsList);
   $('opsGrpFilter').addEventListener('click', ev => {
     const b = ev.target.closest('button[data-op-grp]'); if (!b) return;
@@ -1081,50 +1218,37 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:10px
   $('opsListBox').addEventListener('click', ev => {
     const b = ev.target.closest('button[data-try-op]'); if (!b) return;
     $('tryOp').value = b.dataset.tryOp;
-    try { $('tryData').value = JSON.stringify(JSON.parse(b.dataset.tryD || '{}'), null, 2); }
-    catch (e) { $('tryData').value = '{}'; }
+    try { $('tryData').value = JSON.stringify(JSON.parse(b.dataset.tryD || '{}'), null, 2); } catch (e) { $('tryData').value = '{}'; }
     $('tryOut').textContent = 'Đã nạp mẫu. Bấm "Gửi qua WebSocket" để chạy!';
   });
   $('btnTrySend').addEventListener('click', () => {
-    const op = $('tryOp').value.trim();
-    let d = {};
-    try { d = $('tryData').value.trim() ? JSON.parse($('tryData').value) : {}; }
-    catch (e) { $('tryOut').textContent = 'JSON payload lỗi: ' + e.message; return; }
+    const op = $('tryOp').value.trim(); let d = {};
+    try { d = $('tryData').value.trim() ? JSON.parse($('tryData').value) : {}; } catch (e) { $('tryOut').textContent = 'JSON lỗi: ' + e.message; return; }
     $('tryOut').textContent = 'Đang gửi ' + op + '...';
     req(op, d).then(r => { $('tryOut').textContent = JSON.stringify(r, null, 2); });
   });
 
-  // Delegated listeners for dynamic rows (XSS-safe)
+  // Dynamic bot rows & ADV/API boxes
   $('botRows').addEventListener('click', ev => {
-    const btn = ev.target.closest('button[data-act]');
-    if (!btn) return;
-    const act = btn.dataset.act;
-    const id = btn.dataset.id || '';
+    const btn = ev.target.closest('button[data-act]'); if (!btn) return;
+    const act = btn.dataset.act, id = btn.dataset.id || '';
     if (act === 'bot.start' || act === 'bot.stop') botOp(act, id);
-    else if (act === 'bot.prefix') {
-      const p = prompt('Prefix mới:', btn.dataset.prefix || ',');
-      if (p !== null) req('bot.update', {author_id: id, prefix: p}).then(() => req('bot.list'));
-    } else if (act === 'bot.delete') {
-      if (confirm('Xoá bot?')) botOp('bot.delete', id);
-    }
+    else if (act === 'bot.use') { $('activeBot').value = id; reloadForActiveAccount(); showTab('groups'); }
+    else if (act === 'bot.prefix') { const p = prompt('Prefix mới:', btn.dataset.prefix || ','); if (p !== null) req('bot.update', {author_id: id, prefix: p}).then(() => req('bot.list')); }
+    else if (act === 'bot.delete') { if (confirm('Xoá bot?')) botOp('bot.delete', id); }
   });
   $('advGrpBox').addEventListener('change', ev => {
-    const inp = ev.target.closest('input[data-adv-gid]');
-    if (!inp) return;
+    const inp = ev.target.closest('input[data-adv-gid]'); if (!inp) return;
     req('adv.groups.update', botArg({groupId: inp.dataset.advGid, allowed: inp.checked})).then(renderAdvGroups);
   });
   $('apiGrpBox').addEventListener('click', ev => {
-    const btn = ev.target.closest('button[data-api-grp]');
-    if (!btn) return;
+    const btn = ev.target.closest('button[data-api-grp]'); if (!btn) return;
     req('api.config.update', {group: btn.dataset.apiGrp, on: btn.dataset.on === '1'}).then(renderApiCfg);
   });
 
   fetch('/api/auth/me', {credentials: 'include'})
     .then(r => r.json())
-    .then(j => {
-      if (j && j.authenticated) enterApp(j.email || '');
-      else showGate('');
-    })
+    .then(j => { if (j && j.authenticated) enterApp(j.email || ''); else showGate(''); })
     .catch(() => showGate(''));
 })();
 </script>
