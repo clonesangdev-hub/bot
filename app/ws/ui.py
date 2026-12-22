@@ -49,7 +49,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
 </head>
 <body>
 <div id="loginGate" class="gate">
-  <form id="loginForm" class="gateCard" onsubmit="return doLogin(event)">
+  <form id="loginForm" class="gateCard">
     <h2><span class="dot on"></span>zBot Control Panel</h2>
     <div class="mu" style="font-size:12px">Chỉ hỗ trợ đăng nhập quản trị (không có đăng ký).</div>
     <label>Email
@@ -66,7 +66,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
   <div class="bar">
     <div class="brand"><span id="dot" class="dot"></span>zBot WS Gateway <span id="conn" class="mu">Connecting...</span></div>
     <div class="pills">
-      <select id="activeBot" title="Chọn tài khoản Zalo thao tác" onchange="onSelectBot()" style="padding:3px 8px;border-radius:999px;font-size:12px"><option value="">Tài khoản mặc định</option></select>
+      <select id="activeBot" title="Chọn tài khoản Zalo thao tác" style="padding:3px 8px;border-radius:999px;font-size:12px"><option value="">Tài khoản mặc định</option></select>
       <span class="pill">RAM <b id="ram">-</b> MB</span>
       <span class="pill">Up <b id="up">-</b></span>
       <span class="pill">WS <b id="wsc">-</b></span>
@@ -75,7 +75,7 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
       <span class="pill">KA <b id="ka">-</b></span>
       <span class="pill">DB <b id="dbSt">-</b></span>
       <span class="pill" id="userPill" style="display:none"><b id="userEmail"></b></span>
-      <button class="d" style="padding:3px 9px;border-radius:999px" onclick="doLogout()">Đăng xuất Web</button>
+      <button id="btnWebLogout" class="d" style="padding:3px 9px;border-radius:999px">Đăng xuất Web</button>
     </div>
   </div>
 
@@ -88,16 +88,16 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
         <div id="qmsg" class="mu">Không cần cookie sẵn</div>
       </div>
       <div class="row" style="justify-content:center">
-        <button class="p" onclick="req('qr.start',{force:true})">+ Thêm / Quét QR Zalo</button>
-        <button onclick="req('qr.cancel')">Huỷ QR</button>
-        <button class="d" onclick="logoutAll()">Xoá hết Zalo</button>
-        <button onclick="exportSession()">Backup</button>
+        <button id="btnQrStart" class="p">+ Thêm / Quét QR Zalo</button>
+        <button id="btnQrCancel">Huỷ QR</button>
+        <button id="btnLogoutAll" class="d">Xoá hết Zalo</button>
+        <button id="btnExportSession">Backup</button>
       </div>
     </div>
 
     <div style="display:grid;gap:12px">
       <div class="card">
-        <h3>Danh sách Bot <button onclick="req('bot.list')">Làm mới</button></h3>
+        <h3>Danh sách Bot <button id="btnBotRefresh">Làm mới</button></h3>
         <div style="overflow:auto">
           <table>
             <thead><tr><th>Tên</th><th>UID</th><th>Prefix</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
@@ -112,12 +112,12 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
           <input id="tid" placeholder="threadId" style="width:150px">
           <select id="ttype"><option value="GROUP">GROUP</option><option value="USER">USER</option></select>
           <input id="msg" placeholder="Nội dung tin nhắn..." style="flex:1;min-width:140px">
-          <button class="p" onclick="sendZalo()">Gửi</button>
+          <button id="btnSendZalo" class="p">Gửi</button>
         </div>
         <div class="row">
           <input id="method" placeholder="method (vd: fetchAccountInfo)" style="width:200px">
           <input id="kwargs" placeholder='{"uid":"..."} JSON' style="flex:1;min-width:140px">
-          <button onclick="callZalo()">Gọi API</button>
+          <button id="btnCallZalo">Gọi API</button>
         </div>
         <pre id="apiOut">Kết quả API sẽ hiện ở đây...</pre>
       </div>
@@ -128,8 +128,8 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
     <div class="card">
       <h3>Quảng cáo (ADV)
         <span class="row">
-          <button onclick="loadAdv()">Tải</button>
-          <button onclick="req('adv.broadcast').then(r=>out('adv.broadcast',r))">Gửi ngay</button>
+          <button id="btnLoadAdv">Tải</button>
+          <button id="btnAdvBroadcast">Gửi ngay</button>
         </span>
       </h3>
       <div class="row">
@@ -138,13 +138,13 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
         <span class="mu">phút</span>
       </div>
       <textarea id="advText" rows="2" placeholder="Nội dung quảng cáo..."></textarea>
-      <button class="p" onclick="saveAdv()">Lưu ADV</button>
+      <button id="btnSaveAdv" class="p">Lưu ADV</button>
       <div class="row" style="justify-content:space-between;margin-top:4px">
         <span class="mu" id="advGrpSt">Nhóm gửi ADV:</span>
         <span class="row">
-          <button onclick="loadAdvGroups()">Chọn nhóm</button>
-          <button onclick="advGrpAll(true)">Chọn hết</button>
-          <button class="d" onclick="advGrpAll(false)">Bỏ hết</button>
+          <button id="btnLoadAdvGroups">Chọn nhóm</button>
+          <button id="btnAdvAllOn">Chọn hết</button>
+          <button id="btnAdvAllOff" class="d">Bỏ hết</button>
         </span>
       </div>
       <div id="advGrpBox" class="feed" style="max-height:110px;display:none"></div>
@@ -154,9 +154,9 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
       <h3>Ảnh nền chung (Set BG) <span id="bgSt" class="mu">default</span></h3>
       <input id="bgFile" type="file" accept="image/png,image/jpeg,image/webp">
       <div class="row">
-        <button class="p" onclick="uploadBg()">Đặt nền</button>
-        <button class="d" onclick="resetBg()">Xoá nền</button>
-        <button onclick="loadBg()">Kiểm tra</button>
+        <button id="btnUploadBg" class="p">Đặt nền</button>
+        <button id="btnResetBg" class="d">Xoá nền</button>
+        <button id="btnLoadBg">Kiểm tra</button>
       </div>
       <img id="bgPrev" style="max-height:80px;border-radius:6px;object-fit:cover;display:none" alt="BG">
     </div>
@@ -175,320 +175,451 @@ pre{background:#0b1220;border:1px solid var(--bd);border-radius:8px;padding:8px;
           <option value="block_bot">Chặn dùng Bot</option>
           <option value="unblock_bot">Gỡ chặn Bot</option>
         </select>
-        <button class="p" onclick="applyRole()">Áp dụng</button>
+        <button id="btnApplyRole" class="p">Áp dụng</button>
       </div>
-      <button onclick="req('bot.dashboard',botArg()).then(r=>out('bot.dashboard',r))">Xem Dashboard JSON</button>
+      <button id="btnDashboard">Xem Dashboard JSON</button>
     </div>
 
     <div class="card">
-      <h3>Bật/Tắt API (WS) & Icon
-        <button id="apiMasterBtn" class="g" onclick="toggleApiMaster()">API: BẬT</button>
+      <h3>Bật/Tắt API (WS) &amp; Icon
+        <button id="apiMasterBtn" class="g">API: BẬT</button>
       </h3>
       <div id="apiGrpBox" class="row"></div>
       <div class="row">
         <label><input id="cmdReactOn" type="checkbox"> Auto-react lệnh</label>
         <input id="cmdReactIcon" value="/-thanks" style="width:92px" placeholder="/-thanks">
-        <button onclick="saveIconCfg()">Lưu</button>
+        <button id="btnSaveIconCfg">Lưu</button>
       </div>
       <div class="row">
         <input id="rTid" placeholder="threadId" style="width:105px">
         <input id="rMid" placeholder="msgId" style="width:90px">
         <input id="rCid" placeholder="cliMsgId" style="width:90px">
         <input id="rIcon" value="/-heart" style="width:76px">
-        <button class="p" onclick="sendIcon()">Thả icon</button>
+        <button id="btnSendIcon" class="p">Thả icon</button>
       </div>
     </div>
   </div>
 
   <div class="card">
-    <h3>Lưu lượng WebSocket & JSON Store
+    <h3>Lưu lượng WebSocket &amp; JSON Store
       <span class="row">
-        <button id="liveBtn" onclick="toggleLive()">Live: TẮT</button>
-        <button onclick="loadStore()">Tải JSON</button>
-        <button class="d" onclick="clearStore()">Xoá JSON</button>
+        <button id="liveBtn">Live: TẮT</button>
+        <button id="btnLoadStore">Tải JSON</button>
+        <button id="btnClearStore" class="d">Xoá JSON</button>
       </span>
     </h3>
     <div id="feed" class="feed"><div class="mu">Chưa có dữ liệu...</div></div>
   </div>
 </div>
 
-<script>
+<script nonce="__CSP_NONCE__">
 (function(){
-  let ws, seq=0, retry=1000, retryTimer=null, pend={}, liveOn=false, loggedIn=false, lastBots=[];
-  const qs = new URLSearchParams(location.search);
-  let tok = qs.get('token') || sessionStorage.getItem('ws_tok') || '';
-  if(qs.get('token')) sessionStorage.setItem('ws_tok', tok);
+  'use strict';
+  let ws = null, seq = 0, retry = 1000, retryTimer = null, pend = {}, liveOn = false, loggedIn = false, apiEnabled = true;
   const $ = id => document.getElementById(id);
-  const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const fmtUp = s => {s=Math.floor(s||0);const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),x=s%60;return h?`${h}h${m}m`:m?`${m}m${x}s`:`${x}s`;};
-  const fmtT = t => new Date((t||Date.now()/1000)*1000).toLocaleTimeString('vi-VN',{hour12:false});
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"'`]/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;'
+  }[c]));
+  const fmtUp = s => {
+    s = Math.floor(s || 0);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+    return h ? `${h}h${m}m` : m ? `${m}m${x}s` : `${x}s`;
+  };
+  const fmtT = t => new Date((t || Date.now() / 1000) * 1000).toLocaleTimeString('vi-VN', {hour12: false});
   const selBot = () => ($('activeBot') && $('activeBot').value) || '';
-  window.botArg = extra => {
-    const o = Object.assign({}, extra||{});
+  const botArg = extra => {
+    const o = Object.assign({}, extra || {});
     const aid = selBot();
-    if(aid){ o.author_id = aid; o.bot_id = aid; }
+    if (aid) { o.author_id = aid; o.bot_id = aid; }
     return o;
   };
-  function authHeaders(extra){
-    const h = Object.assign({}, extra||{});
-    if(tok) h['Authorization'] = 'Bearer ' + tok;
-    return h;
-  }
-  function showGate(msg){
+  const out = (k, r) => { $('apiOut').textContent = k + ':\n' + JSON.stringify(r, null, 2); };
+
+  function showGate(msg) {
     loggedIn = false;
-    if(retryTimer){ clearTimeout(retryTimer); retryTimer=null; }
-    if(ws){ try{ws.onclose=null; ws.close();}catch(e){} ws=null; }
-    $('dot').classList.remove('on'); $('conn').textContent='Locked';
-    $('appWrap').style.display='none';
-    $('loginGate').style.display='flex';
-    $('loginErr').textContent = msg||'';
-    $('userPill').style.display='none';
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    if (ws) { try { ws.onclose = null; ws.close(); } catch (e) {} ws = null; }
+    $('dot').classList.remove('on');
+    $('conn').textContent = 'Locked';
+    $('appWrap').style.display = 'none';
+    $('loginGate').style.display = 'flex';
+    $('loginErr').textContent = msg || '';
+    $('userPill').style.display = 'none';
   }
-  function enterApp(email){
+
+  function enterApp(email) {
     loggedIn = true;
-    $('loginGate').style.display='none';
-    $('appWrap').style.display='grid';
-    $('loginErr').textContent='';
-    if(email){ $('userEmail').textContent=email; $('userPill').style.display='inline-flex'; }
-    if(!ws || ws.readyState>1) connect();
+    $('loginGate').style.display = 'none';
+    $('appWrap').style.display = 'grid';
+    $('loginErr').textContent = '';
+    if (email) { $('userEmail').textContent = email; $('userPill').style.display = 'inline-flex'; }
+    if (!ws || ws.readyState > 1) connect();
   }
-  window.doLogin = function(ev){
-    if(ev) ev.preventDefault();
+
+  function doLogin(ev) {
+    if (ev) ev.preventDefault();
     const email = $('loginEmail').value.trim();
     const password = $('loginPass').value;
-    $('loginErr').textContent='';
-    $('loginBtn').disabled=true;
-    fetch('/api/auth/login',{
-      method:'POST',
-      credentials:'include',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({email,password})
-    }).then(r=>r.json().then(j=>({ok:r.ok,status:r.status,j}))).then(({ok,j})=>{
-      $('loginBtn').disabled=false;
-      if(!ok || !j.ok){
+    $('loginErr').textContent = '';
+    $('loginBtn').disabled = true;
+    fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email, password})
+    }).then(r => r.json().then(j => ({ok: r.ok, j}))).then(({ok, j}) => {
+      $('loginBtn').disabled = false;
+      if (!ok || !j.ok) {
         $('loginErr').textContent = (j && j.e) || 'Đăng nhập thất bại';
         return;
       }
-      if(j.token){ tok = j.token; sessionStorage.setItem('ws_tok', tok); }
-      $('loginPass').value='';
-      enterApp(j.email||email);
-    }).catch(()=>{
-      $('loginBtn').disabled=false;
-      $('loginErr').textContent='Lỗi kết nối máy chủ';
+      $('loginPass').value = '';
+      enterApp(j.email || email);
+    }).catch(() => {
+      $('loginBtn').disabled = false;
+      $('loginErr').textContent = 'Lỗi kết nối máy chủ';
     });
-    return false;
-  };
-  window.doLogout = function(){
-    fetch('/api/auth/logout',{
-      method:'POST',
-      credentials:'include',
-      headers:authHeaders({'Content-Type':'application/json'}),
-      body:JSON.stringify({token:tok})
-    }).catch(()=>{}).finally(()=>{
-      tok=''; sessionStorage.removeItem('ws_tok');
+  }
+
+  function doLogout() {
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {'Content-Type': 'application/json'},
+      body: '{}'
+    }).catch(() => {}).finally(() => {
       showGate('');
     });
-  };
-  window.onSelectBot = () => {
-    if(loggedIn){
-      loadIconCfg();
-      loadAdv();
-    }
-  };
+  }
 
-  function setQr(q){
-    if(!q) return;
-    $('qst').textContent = q.status||'idle';
-    $('qmsg').textContent = q.msg||'';
-    if(q.img){
-      $('qrimg').src = q.img; $('qrimg').style.display='block'; $('qrph').style.display='none';
+  function setQr(q) {
+    if (!q) return;
+    $('qst').textContent = q.status || 'idle';
+    $('qmsg').textContent = q.msg || '';
+    if (q.img) {
+      $('qrimg').src = q.img;
+      $('qrimg').style.display = 'block';
+      $('qrph').style.display = 'none';
     } else {
-      $('qrimg').style.display='none'; $('qrph').style.display='flex';
-      $('qrph').textContent = q.status==='confirmed' ? 'Đăng nhập thành công!' : (q.msg||'Chưa có QR');
+      $('qrimg').style.display = 'none';
+      $('qrph').style.display = 'flex';
+      $('qrph').textContent = q.status === 'confirmed' ? 'Đăng nhập thành công!' : (q.msg || 'Chưa có QR');
     }
-    if(q.status==='confirmed' && loggedIn){
-      setTimeout(()=>{ req('bot.list'); req('status'); }, 600);
+    if (q.status === 'confirmed' && loggedIn) {
+      setTimeout(() => { req('bot.list'); req('status'); }, 600);
     }
   }
 
-  function setStatus(s){
-    if(!s) return;
-    $('ram').textContent = s.ram_mb!=null ? s.ram_mb : '-';
+  function setStatus(s) {
+    if (!s) return;
+    $('ram').textContent = s.ram_mb != null ? s.ram_mb : '-';
     $('up').textContent = fmtUp(s.uptime);
-    $('wsc').textContent = s.ws_clients!=null ? s.ws_clients : '-';
-    if(s.bots) $('botsN').textContent = `${s.bots.live}/${s.bots.total}`;
-    if(s.store){
-      $('jsz').textContent = (s.store.bytes/1024).toFixed(1);
+    $('wsc').textContent = s.ws_clients != null ? s.ws_clients : '-';
+    if (s.bots) $('botsN').textContent = `${s.bots.live}/${s.bots.total}`;
+    if (s.store) {
+      $('jsz').textContent = (s.store.bytes / 1024).toFixed(1);
       $('jcnt').textContent = `${s.store.count}/${s.store.max_items}`;
     }
-    if(s.keepalive) $('ka').textContent = s.keepalive.enabled ? `ON(${s.keepalive.count}/${s.keepalive.skipped||0})` : 'OFF';
-    if($('dbSt')) $('dbSt').textContent = (s.turso && s.turso.enabled) ? 'Turso' : 'Local';
+    if (s.keepalive) $('ka').textContent = s.keepalive.enabled ? `ON(${s.keepalive.count}/${s.keepalive.skipped || 0})` : 'OFF';
+    if ($('dbSt')) $('dbSt').textContent = (s.turso && s.turso.enabled) ? 'Turso' : 'Local';
   }
 
-  function renderBotSelector(list){
+  function renderBotSelector(list) {
     const sel = $('activeBot');
-    if(!sel) return;
+    if (!sel) return;
     const prev = sel.value;
-    if(!list || !list.length){
+    if (!list || !list.length) {
       sel.innerHTML = '<option value="">Chưa có tài khoản Zalo</option>';
       return;
     }
-    sel.innerHTML = list.map(b=>{
-      const id = esc(b.author_id||b.imei||'');
+    sel.innerHTML = list.map(b => {
+      const id = String(b.author_id || b.imei || '');
       const st = b._live ? '●' : (b.status ? '◐' : '○');
-      const lbl = `${st} ${b.username||'(chưa rõ)'}${b.is_main_bot?' ★':''} (${id})`;
-      return `<option value="${id}">${esc(lbl)}</option>`;
+      const lbl = `${st} ${b.username || '(chưa rõ)'}${b.is_main_bot ? ' ★' : ''} (${id})`;
+      return `<option value="${esc(id)}">${esc(lbl)}</option>`;
     }).join('');
-    if(prev && Array.from(sel.options).some(o=>o.value===prev)) sel.value = prev;
+    if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
   }
 
-  function renderBots(list){
-    lastBots = Array.isArray(list) ? list : [];
-    renderBotSelector(lastBots);
+  function renderBots(list) {
+    const arr = Array.isArray(list) ? list : [];
+    renderBotSelector(arr);
     const tb = $('botRows');
-    if(!lastBots.length){tb.innerHTML='<tr><td colspan="5" class="mu">Chưa có bot nào — hãy quét QR</td></tr>';return;}
-    tb.innerHTML = lastBots.map(b=>{
-      const id = esc(b.author_id||b.imei||'');
+    if (!arr.length) {
+      tb.innerHTML = '<tr><td colspan="5" class="mu">Chưa có bot nào — hãy quét QR</td></tr>';
+      return;
+    }
+    tb.innerHTML = arr.map(b => {
+      const id = String(b.author_id || b.imei || '');
+      const pfx = String(b.prefix || ',');
       const live = b._live ? '<span class="ok">LIVE</span>' : (b.status ? '<span class="warn">WAIT</span>' : '<span class="mu">OFF</span>');
+      const toggleBtn = b._live
+        ? `<button data-act="bot.stop" data-id="${esc(id)}">Dừng</button>`
+        : `<button class="g" data-act="bot.start" data-id="${esc(id)}">Chạy</button>`;
       return `<tr>
-        <td>${esc(b.username||'(chưa rõ)')}${b.is_main_bot?' <span class="ok">★</span>':''}</td>
-        <td class="mu">${id}</td>
-        <td>${esc(b.prefix||',')}</td>
+        <td>${esc(b.username || '(chưa rõ)')}${b.is_main_bot ? ' <span class="ok">★</span>' : ''}</td>
+        <td class="mu">${esc(id)}</td>
+        <td>${esc(pfx)}</td>
         <td>${live}</td>
         <td class="row">
-          ${b._live ? `<button onclick="botOp('bot.stop','${id}')">Dừng</button>` : `<button class="g" onclick="botOp('bot.start','${id}')">Chạy</button>`}
-          <button onclick="editPrefix('${id}','${esc(b.prefix||',')}')">Prefix</button>
-          <button class="d" onclick="if(confirm('Xoá bot?'))botOp('bot.delete','${id}')">Xoá</button>
+          ${toggleBtn}
+          <button data-act="bot.prefix" data-id="${esc(id)}" data-prefix="${esc(pfx)}">Prefix</button>
+          <button class="d" data-act="bot.delete" data-id="${esc(id)}">Xoá</button>
         </td>
       </tr>`;
     }).join('');
   }
 
-  function pushFeed(it){
+  function pushFeed(it) {
     const f = $('feed');
-    if(f.firstChild && f.firstChild.classList && f.firstChild.classList.contains('mu')) f.innerHTML='';
-    const d = it.d||'ev', cls = d==='in'?'t-in':d==='out'?'t-out':d==='ws'?'t-ws':'t-ev';
+    if (f.firstChild && f.firstChild.classList && f.firstChild.classList.contains('mu')) f.innerHTML = '';
+    const d = it.d || 'ev';
+    const cls = d === 'in' ? 't-in' : d === 'out' ? 't-out' : d === 'ws' ? 't-ws' : 't-ev';
     const el = document.createElement('div');
-    el.className='fi';
-    const meta = [it.tid?`tid:${it.tid}`:'', it.u?`u:${it.u}`:''].filter(Boolean).join(' ');
-    el.innerHTML = `<span class="mu">${fmtT(it.t)}</span> <span class="tag ${cls}">${esc(d)}:${esc(it.k||'')}</span> ${meta?`<span class="mu">[${esc(meta)}]</span> `:''}${esc(it.m||'')}`;
+    el.className = 'fi';
+    const meta = [it.tid ? `tid:${it.tid}` : '', it.u ? `u:${it.u}` : ''].filter(Boolean).join(' ');
+    el.innerHTML = `<span class="mu">${esc(fmtT(it.t))}</span> <span class="tag ${esc(cls)}">${esc(d)}:${esc(it.k || '')}</span> ${meta ? `<span class="mu">[${esc(meta)}]</span> ` : ''}${esc(it.m || '')}`;
     f.prepend(el);
-    while(f.children.length>80) f.lastChild.remove();
+    while (f.children.length > 80) f.lastChild.remove();
   }
 
-  window.req = function(op, d){
-    return new Promise((res,rej)=>{
-      if(!ws || ws.readyState!==1){rej('WS chưa kết nối');return;}
+  function req(op, d) {
+    return new Promise((res, rej) => {
+      if (!ws || ws.readyState !== 1) { rej('WS chưa kết nối'); return; }
       const id = ++seq;
-      pend[id] = {res,rej};
-      ws.send(JSON.stringify({op, id, d:d||{}}));
-      setTimeout(()=>{if(pend[id]){delete pend[id];rej('timeout');}},20000);
-    }).then(r=>{
-      if(op==='bot.list' && r && r.bots) renderBots(r.bots);
-      if((op==='qr.start'||op==='qr.status'||op==='qr.cancel') && r) setQr(r);
-      if((op==='status'||op==='system.status') && r) setStatus(r);
+      pend[id] = {res, rej};
+      ws.send(JSON.stringify({op, id, d: d || {}}));
+      setTimeout(() => { if (pend[id]) { delete pend[id]; rej('timeout'); } }, 20000);
+    }).then(r => {
+      if (op === 'bot.list' && r && r.bots) renderBots(r.bots);
+      if ((op === 'qr.start' || op === 'qr.status' || op === 'qr.cancel') && r) setQr(r);
+      if ((op === 'status' || op === 'system.status') && r) setStatus(r);
       return r;
-    }).catch(e=>{$('apiOut').textContent='Lỗi: '+e;});
-  };
-  window.botOp = (op,id) => req(op,{author_id:id}).then(()=>setTimeout(()=>{req('bot.list');req('status');},400));
-  window.editPrefix = (id,cur) => {const p=prompt('Prefix mới:',cur); if(p!==null) req('bot.update',{author_id:id,prefix:p}).then(()=>req('bot.list'));};
-  window.logoutAll = () => {if(confirm('Đăng xuất tất cả tài khoản Zalo & xoá cookie?')) req('bot.logout',{start_qr:true}).then(()=>{req('bot.list');req('status');});};
-  window.exportSession = () => req('session.export').then(r=>{if(r&&r.b64){$('apiOut').textContent='SESSION_JSON_B64=\n'+r.b64; try{navigator.clipboard.writeText(r.b64);}catch(e){}}});
-  window.loadStore = () => req('data.list',{limit:60}).then(r=>{const f=$('feed');f.innerHTML='';(r&&r.items||[]).reverse().forEach(pushFeed);});
-  window.clearStore = () => {if(confirm('Xoá toàn bộ JSON store?')) req('data.clear').then(()=>{$('feed').innerHTML='<div class="mu">Đã xoá</div>';req('status');});};
-  window.out = (k,r) => {$('apiOut').textContent = k + ':\n' + JSON.stringify(r,null,2);};
-  window.loadAdv = () => req('adv.get',botArg()).then(r=>{if(!r)return; $('advOn').checked=!!r.on; $('advInt').value=r.interval_min||60; $('advText').value=r.content||''; out('adv.get',r);});
-  window.saveAdv = () => req('adv.update',botArg({on:$('advOn').checked,interval_min:parseInt($('advInt').value||'60',10),content:$('advText').value,compact:true})).then(r=>out('adv.update',r&&r.adv||r));
-  window.renderAdvGroups = r => {
-    if(!r) return;
+    }).catch(e => { $('apiOut').textContent = 'Lỗi: ' + e; });
+  }
+
+  function botOp(op, id) {
+    req(op, {author_id: id}).then(() => setTimeout(() => { req('bot.list'); req('status'); }, 400));
+  }
+
+  function loadAdv() {
+    req('adv.get', botArg()).then(r => {
+      if (!r) return;
+      $('advOn').checked = !!r.on;
+      $('advInt').value = r.interval_min || 60;
+      $('advText').value = r.content || '';
+      out('adv.get', r);
+    });
+  }
+
+  function renderAdvGroups(r) {
+    if (!r) return;
     $('advGrpSt').textContent = `ADV (${r.mode}): ${r.allowedCount}/${r.total} nhóm`;
-    const box = $('advGrpBox'); box.style.display='flex';
-    box.innerHTML = (r.groups||[]).map(g=>`<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${g.allowed?'checked':''} onchange="advGrpToggle('${esc(g.id)}',this.checked)"><span>${esc(g.name)} <span class="mu">(${g.totalMember})</span></span></label>`).join('') || '<div class="mu">Chưa có nhóm</div>';
-  };
-  window.loadAdvGroups = () => req('adv.groups.list',botArg()).then(renderAdvGroups);
-  window.advGrpToggle = (id,allowed) => req('adv.groups.update',botArg({groupId:id,allowed})).then(renderAdvGroups);
-  window.advGrpAll = sel => req('adv.groups.update',botArg(sel ? {selectAll:true} : {clearAll:true})).then(renderAdvGroups);
-  window.loadBg = () => req('bg.get').then(r=>{if(!r)return; $('bgSt').textContent=r.bg_mode||'default'; if(r.has_custom_bg){$('bgPrev').src='/bg/preview?t='+Date.now()+(tok?'&token='+encodeURIComponent(tok):'');$('bgPrev').style.display='block';}else{$('bgPrev').style.display='none';} out('bg.get',r);});
-  window.uploadBg = () => {
-    const f=$('bgFile').files[0]; if(!f){out('bg.set',{error:'Chọn file ảnh trước'});return;}
-    const rd=new FileReader();
-    rd.onload=()=>req('bg.set',{image_b64:rd.result}).then(r=>{out('bg.set',r);loadBg();});
-    rd.readAsDataURL(f);
-  };
-  window.resetBg = () => req('bg.reset').then(r=>{out('bg.reset',r);loadBg();});
-  window.applyRole = () => req('user.role.action',botArg({uid:$('roleUid').value.trim(),action:$('roleAct').value})).then(r=>out('user.role.action',r&&r.globalSettings||r));
-  let apiEnabled=true;
-  window.renderApiCfg = r => {
-    if(!r) return;
-    apiEnabled = r.enabled!==false;
+    const box = $('advGrpBox');
+    box.style.display = 'flex';
+    box.innerHTML = (r.groups || []).map(g => {
+      const gid = String(g.id || '');
+      return `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-adv-gid="${esc(gid)}" ${g.allowed ? 'checked' : ''}><span>${esc(g.name)} <span class="mu">(${esc(g.totalMember)})</span></span></label>`;
+    }).join('') || '<div class="mu">Chưa có nhóm</div>';
+  }
+
+  function loadBg() {
+    req('bg.get').then(r => {
+      if (!r) return;
+      $('bgSt').textContent = r.bg_mode || 'default';
+      if (r.has_custom_bg) {
+        $('bgPrev').src = '/bg/preview?t=' + Date.now();
+        $('bgPrev').style.display = 'block';
+      } else {
+        $('bgPrev').style.display = 'none';
+      }
+      out('bg.get', r);
+    });
+  }
+
+  function renderApiCfg(r) {
+    if (!r) return;
+    apiEnabled = r.enabled !== false;
     $('apiMasterBtn').textContent = apiEnabled ? 'API: BẬT' : 'API: TẮT';
     $('apiMasterBtn').className = apiEnabled ? 'g' : 'd';
-    const dis = new Set(r.disabled_groups||[]);
-    $('apiGrpBox').innerHTML = Object.keys(r.groups||{}).map(g=>`<button class="${dis.has(g)?'d':'g'}" onclick="toggleApiGrp('${esc(g)}',${dis.has(g)})">${esc(g)}</button>`).join('');
-  };
-  window.loadApiCfg = () => req('api.config.get').then(renderApiCfg);
-  window.toggleApiMaster = () => req('api.config.update',{enabled:!apiEnabled}).then(renderApiCfg);
-  window.toggleApiGrp = (g,on) => req('api.config.update',{group:g,on}).then(renderApiCfg);
-  window.loadIconCfg = () => req('icon.settings.get',botArg()).then(r=>{if(!r)return; $('cmdReactOn').checked=!!r.cmdAutoReact; $('cmdReactIcon').value=r.cmdReactIcon||'/-thanks';});
-  window.saveIconCfg = () => req('icon.settings.update',botArg({cmdAutoReact:$('cmdReactOn').checked,cmdReactIcon:$('cmdReactIcon').value})).then(r=>out('icon.settings.update',r));
-  window.sendIcon = () => req('zalo.react',botArg({threadId:$('rTid').value.trim(),msgId:$('rMid').value.trim(),cliMsgId:$('rCid').value.trim(),icon:$('rIcon').value.trim()||'/-heart'})).then(r=>out('zalo.react',r));
-  window.sendZalo = () => req('zalo.send',botArg({threadId:$('tid').value.trim(),threadType:$('ttype').value,text:$('msg').value})).then(r=>{$('apiOut').textContent=JSON.stringify(r,null,2);});
-  window.callZalo = () => {
-    let kw={}; try{kw=$('kwargs').value.trim()?JSON.parse($('kwargs').value):{};}catch(e){$('apiOut').textContent='JSON kwargs lỗi';return;}
-    req('zalo.call',botArg({method:$('method').value.trim(),kwargs:kw})).then(r=>{$('apiOut').textContent=JSON.stringify(r,null,2);});
-  };
+    const dis = new Set(r.disabled_groups || []);
+    $('apiGrpBox').innerHTML = Object.keys(r.groups || {}).map(g => {
+      const isOff = dis.has(g);
+      return `<button class="${isOff ? 'd' : 'g'}" data-api-grp="${esc(g)}" data-on="${isOff ? '1' : '0'}">${esc(g)}</button>`;
+    }).join('');
+  }
 
-  window.toggleLive = () => {
+  function loadApiCfg() { req('api.config.get').then(renderApiCfg); }
+  function loadIconCfg() {
+    req('icon.settings.get', botArg()).then(r => {
+      if (!r) return;
+      $('cmdReactOn').checked = !!r.cmdAutoReact;
+      $('cmdReactIcon').value = r.cmdReactIcon || '/-thanks';
+    });
+  }
+
+  function connect() {
+    if (!loggedIn) return;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws`);
+    ws.onopen = () => {
+      retry = 1000;
+      $('dot').classList.add('on');
+      $('conn').textContent = 'Online';
+      if (liveOn) req('sub', {channels: ['msg', 'out', 'event']});
+    };
+    ws.onmessage = ev => {
+      let m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.id && pend[m.id]) {
+        const p = pend[m.id];
+        delete pend[m.id];
+        if (m.ok) p.res(m.d); else p.rej(m.e || 'error');
+        return;
+      }
+      if (m.ev === 'welcome' && m.d) {
+        if (m.d.status) setStatus(m.d.status);
+        if (m.d.qr) setQr(m.d.qr);
+        if (m.d.bots) renderBots(m.d.bots);
+        if (m.d.items) {
+          const f = $('feed');
+          f.innerHTML = '';
+          m.d.items.slice().reverse().forEach(pushFeed);
+        }
+        loadApiCfg();
+        loadIconCfg();
+      } else if (m.ev === 'qr') setQr(m.d);
+      else if (m.ev === 'status') setStatus(m.d);
+      else if (m.ev === 'msg' || m.ev === 'out' || m.ev === 'event') pushFeed(m.d);
+      else if (m.ev === 'auth_required') showGate('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+    };
+    ws.onclose = () => {
+      if (!loggedIn) return;
+      $('dot').classList.remove('on');
+      $('conn').textContent = 'Reconnecting...';
+      retryTimer = setTimeout(connect, retry);
+      retry = Math.min(15000, retry * 1.7);
+    };
+  }
+
+  // Static event bindings (CSP nonce-safe, zero inline handlers)
+  $('loginForm').addEventListener('submit', doLogin);
+  $('btnWebLogout').addEventListener('click', doLogout);
+  $('activeBot').addEventListener('change', () => { if (loggedIn) { loadIconCfg(); loadAdv(); } });
+  $('btnQrStart').addEventListener('click', () => req('qr.start', {force: true}));
+  $('btnQrCancel').addEventListener('click', () => req('qr.cancel'));
+  $('btnLogoutAll').addEventListener('click', () => {
+    if (confirm('Xoá hết tài khoản Zalo & cookie để quét QR mới?')) {
+      req('bot.logout', {start_qr: true}).then(() => { req('bot.list'); req('status'); });
+    }
+  });
+  $('btnExportSession').addEventListener('click', () => {
+    const pw = prompt('Nhập lại mật khẩu quản trị để xuất backup:');
+    if (!pw) return;
+    req('session.export', {password: pw}).then(r => {
+      if (r && r.b64) $('apiOut').textContent = 'SESSION_JSON_B64=\n' + r.b64;
+    });
+  });
+  $('btnBotRefresh').addEventListener('click', () => req('bot.list'));
+  $('btnSendZalo').addEventListener('click', () => {
+    req('zalo.send', botArg({threadId: $('tid').value.trim(), threadType: $('ttype').value, text: $('msg').value}))
+      .then(r => { $('apiOut').textContent = JSON.stringify(r, null, 2); });
+  });
+  $('btnCallZalo').addEventListener('click', () => {
+    let kw = {};
+    try { kw = $('kwargs').value.trim() ? JSON.parse($('kwargs').value) : {}; }
+    catch (e) { $('apiOut').textContent = 'JSON kwargs lỗi'; return; }
+    req('zalo.call', botArg({method: $('method').value.trim(), kwargs: kw}))
+      .then(r => { $('apiOut').textContent = JSON.stringify(r, null, 2); });
+  });
+  $('btnLoadAdv').addEventListener('click', loadAdv);
+  $('btnAdvBroadcast').addEventListener('click', () => req('adv.broadcast', botArg()).then(r => out('adv.broadcast', r)));
+  $('btnSaveAdv').addEventListener('click', () => {
+    req('adv.update', botArg({on: $('advOn').checked, interval_min: parseInt($('advInt').value || '60', 10), content: $('advText').value, compact: true}))
+      .then(r => out('adv.update', (r && r.adv) || r));
+  });
+  $('btnLoadAdvGroups').addEventListener('click', () => req('adv.groups.list', botArg()).then(renderAdvGroups));
+  $('btnAdvAllOn').addEventListener('click', () => req('adv.groups.update', botArg({selectAll: true})).then(renderAdvGroups));
+  $('btnAdvAllOff').addEventListener('click', () => req('adv.groups.update', botArg({clearAll: true})).then(renderAdvGroups));
+  $('btnUploadBg').addEventListener('click', () => {
+    const f = $('bgFile').files[0];
+    if (!f) { out('bg.set', {error: 'Chọn file ảnh trước'}); return; }
+    const rd = new FileReader();
+    rd.onload = () => req('bg.set', {image_b64: rd.result}).then(r => { out('bg.set', r); loadBg(); });
+    rd.readAsDataURL(f);
+  });
+  $('btnResetBg').addEventListener('click', () => req('bg.reset').then(r => { out('bg.reset', r); loadBg(); }));
+  $('btnLoadBg').addEventListener('click', loadBg);
+  $('btnApplyRole').addEventListener('click', () => {
+    req('user.role.action', botArg({uid: $('roleUid').value.trim(), action: $('roleAct').value}))
+      .then(r => out('user.role.action', (r && r.globalSettings) || r));
+  });
+  $('btnDashboard').addEventListener('click', () => req('bot.dashboard', botArg()).then(r => out('bot.dashboard', r)));
+  $('apiMasterBtn').addEventListener('click', () => req('api.config.update', {enabled: !apiEnabled}).then(renderApiCfg));
+  $('btnSaveIconCfg').addEventListener('click', () => {
+    req('icon.settings.update', botArg({cmdAutoReact: $('cmdReactOn').checked, cmdReactIcon: $('cmdReactIcon').value}))
+      .then(r => out('icon.settings.update', r));
+  });
+  $('btnSendIcon').addEventListener('click', () => {
+    req('zalo.react', botArg({
+      threadId: $('rTid').value.trim(),
+      msgId: $('rMid').value.trim(),
+      cliMsgId: $('rCid').value.trim(),
+      icon: $('rIcon').value.trim() || '/-heart'
+    })).then(r => out('zalo.react', r));
+  });
+  $('liveBtn').addEventListener('click', () => {
     liveOn = !liveOn;
     $('liveBtn').textContent = liveOn ? 'Live: BẬT' : 'Live: TẮT';
     $('liveBtn').className = liveOn ? 'g' : '';
-    req(liveOn ? 'sub' : 'unsub', {channels:['msg','out','event']});
-  };
-  function connect(){
-    if(!loggedIn) return;
-    if(retryTimer){ clearTimeout(retryTimer); retryTimer=null; }
-    const proto = location.protocol==='https:'?'wss':'ws';
-    const url = `${proto}://${location.host}/ws` + (tok?`?token=${encodeURIComponent(tok)}`:'');
-    ws = new WebSocket(url);
-    ws.onopen = () => {
-      retry=1000; $('dot').classList.add('on'); $('conn').textContent='Online';
-      if(liveOn) req('sub',{channels:['msg','out','event']});
-    };
-    ws.onmessage = ev => {
-      let m; try{m=JSON.parse(ev.data);}catch(e){return;}
-      if(m.id && pend[m.id]){
-        const p=pend[m.id]; delete pend[m.id];
-        if(m.ok) p.res(m.d); else p.rej(m.e||'error');
-        return;
-      }
-      if(m.ev==='welcome' && m.d){
-        if(m.d.status) setStatus(m.d.status);
-        if(m.d.qr) setQr(m.d.qr);
-        if(m.d.bots) renderBots(m.d.bots);
-        if(m.d.items){const f=$('feed');f.innerHTML='';m.d.items.slice().reverse().forEach(pushFeed);}
-        loadApiCfg(); loadIconCfg();
-      }
-      else if(m.ev==='qr') setQr(m.d);
-      else if(m.ev==='status') setStatus(m.d);
-      else if(m.ev==='msg'||m.ev==='out'||m.ev==='event') pushFeed(m.d);
-      else if(m.ev==='auth_required'){
-        tok=''; sessionStorage.removeItem('ws_tok');
-        showGate('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
-      }
-    };
-    ws.onclose = () => {
-      if(!loggedIn) return;
-      $('dot').classList.remove('on'); $('conn').textContent='Reconnecting...';
-      retryTimer = setTimeout(connect, retry); retry = Math.min(15000, retry*1.7);
-    };
-  }
-  fetch('/api/auth/me',{credentials:'include',headers:authHeaders()})
-    .then(r=>r.json())
-    .then(j=>{
-      if(j && j.authenticated) enterApp(j.email||'');
+    req(liveOn ? 'sub' : 'unsub', {channels: ['msg', 'out', 'event']});
+  });
+  $('btnLoadStore').addEventListener('click', () => {
+    req('data.list', {limit: 60}).then(r => {
+      const f = $('feed');
+      f.innerHTML = '';
+      ((r && r.items) || []).reverse().forEach(pushFeed);
+    });
+  });
+  $('btnClearStore').addEventListener('click', () => {
+    if (confirm('Xoá toàn bộ JSON store?')) {
+      req('data.clear').then(() => { $('feed').innerHTML = '<div class="mu">Đã xoá</div>'; req('status'); });
+    }
+  });
+
+  // Delegated listeners for dynamic rows (XSS-safe)
+  $('botRows').addEventListener('click', ev => {
+    const btn = ev.target.closest('button[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+    const id = btn.dataset.id || '';
+    if (act === 'bot.start' || act === 'bot.stop') botOp(act, id);
+    else if (act === 'bot.prefix') {
+      const p = prompt('Prefix mới:', btn.dataset.prefix || ',');
+      if (p !== null) req('bot.update', {author_id: id, prefix: p}).then(() => req('bot.list'));
+    } else if (act === 'bot.delete') {
+      if (confirm('Xoá bot?')) botOp('bot.delete', id);
+    }
+  });
+  $('advGrpBox').addEventListener('change', ev => {
+    const inp = ev.target.closest('input[data-adv-gid]');
+    if (!inp) return;
+    req('adv.groups.update', botArg({groupId: inp.dataset.advGid, allowed: inp.checked})).then(renderAdvGroups);
+  });
+  $('apiGrpBox').addEventListener('click', ev => {
+    const btn = ev.target.closest('button[data-api-grp]');
+    if (!btn) return;
+    req('api.config.update', {group: btn.dataset.apiGrp, on: btn.dataset.on === '1'}).then(renderApiCfg);
+  });
+
+  fetch('/api/auth/me', {credentials: 'include'})
+    .then(r => r.json())
+    .then(j => {
+      if (j && j.authenticated) enterApp(j.email || '');
       else showGate('');
     })
-    .catch(()=>showGate(''));
+    .catch(() => showGate(''));
 })();
 </script>
 </body>

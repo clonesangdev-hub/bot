@@ -5,6 +5,11 @@ for _stream in (_sys.stdout, _sys.stderr):
             _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     except Exception:
         pass
+try:
+    from dotenv import load_dotenv as _load_dotenv
+    _load_dotenv(override=False)
+except Exception:
+    pass
 from collections import OrderedDict as _OrderedDict
 import gc as _gc
 import threading as _threading

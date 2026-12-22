@@ -4,10 +4,12 @@ import hashlib
 import inspect
 import json
 import os
+import secrets
 import threading
 import time
 from collections import deque
 from typing import Any, Dict, Optional, Set
+from urllib.parse import urlparse
 
 from aiohttp import WSMsgType, web
 
@@ -18,23 +20,68 @@ from . import handlers as ws_handlers
 
 _INDEX_ETAG = f'"{hashlib.md5(INDEX_HTML.encode("utf-8")).hexdigest()[:12]}"'
 _WS_MAX_MSG_SIZE = 8 * 1024 * 1024
+_BUILTIN_ALLOWED_ORIGINS = frozenset({
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+})
+
+
+def _security_headers(nonce: Optional[str] = None) -> Dict[str, str]:
+    hdrs = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Permissions-Policy": "clipboard-read=(), camera=(), microphone=(), geolocation=()",
+    }
+    if nonce:
+        hdrs["Content-Security-Policy"] = (
+            f"default-src 'self'; "
+            f"script-src 'nonce-{nonce}'; "
+            f"style-src 'self' 'unsafe-inline'; "
+            f"img-src 'self' data: blob:; "
+            f"connect-src 'self' ws: wss:; "
+            f"frame-ancestors 'none'; "
+            f"base-uri 'self'; "
+            f"form-action 'self'"
+        )
+    return hdrs
+
+
+def _is_origin_allowed(request: web.Request, origin: str) -> bool:
+    org = str(origin or "").strip().rstrip("/")
+    if not org:
+        return False
+    org_low = org.lower()
+    if org_low in _BUILTIN_ALLOWED_ORIGINS:
+        return True
+    try:
+        parsed = urlparse(org)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return False
+        req_host = (request.headers.get("X-Forwarded-Host") or request.host or "").split(",", 1)[0].strip().lower()
+        if req_host and parsed.netloc.lower() == req_host:
+            return True
+    except Exception:
+        return False
+    raw_allowed = os.environ.get("WS_ALLOWED_ORIGINS", "").strip()
+    if raw_allowed:
+        for item in raw_allowed.split(","):
+            cand = item.strip().rstrip("/").lower()
+            if cand and cand != "*" and cand == org_low:
+                return True
+    return False
 
 
 def _cors_headers(request: web.Request) -> Dict[str, str]:
-    allowed = os.environ.get("WS_ALLOWED_ORIGINS", "*").strip()
-    origin = request.headers.get("Origin", "")
-    if allowed == "*":
-        allow_val = origin if origin else "*"
-    else:
-        allowed_set = {x.strip() for x in allowed.split(",") if x.strip()}
-        allow_val = origin if origin in allowed_set else next(iter(allowed_set), "*")
     hdrs = {
-        "Access-Control-Allow-Origin": allow_val,
+        **_security_headers(),
         "Access-Control-Allow-Methods": "GET, POST, HEAD, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization, X-WS-Token, X-Session-Token, If-None-Match",
         "Vary": "Origin",
     }
-    if origin:
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin and _is_origin_allowed(request, origin):
+        hdrs["Access-Control-Allow-Origin"] = origin
         hdrs["Access-Control-Allow-Credentials"] = "true"
     return hdrs
 
@@ -81,20 +128,35 @@ def _to_jsonable(obj: Any, depth: int = 0) -> Any:
     return str(obj)[:400]
 
 
-_BLOCKED_ZALO_METHODS = {
-    "login",
-    "listen",
-    "_listen",
-    "stop_listening",
-    "ws_ping_scheduler",
-    "setSession",
-    "getSession",
-    "getSecretKey",
-    "setSecretKey",
-    "onMessage",
-    "onEvent",
-    "onErrorCallBack",
-}
+_ALLOWED_ZALO_METHODS = frozenset({
+    "fetchAccountInfo",
+    "fetchUserInfo",
+    "fetchGroupInfo",
+    "fetchAllGroups",
+    "fetchAllFriends",
+    "send",
+    "sendMessage",
+    "sendReaction",
+    "sendMultiReaction",
+    "sendSticker",
+    "sendBusinessCard",
+    "sendLink",
+    "sendRemoteImage",
+    "undoMessage",
+    "deleteMessage",
+    "getGroupLinkDetail",
+    "addUserToGroup",
+    "removeUserFromGroup",
+    "changeGroupName",
+    "changeGroupSetting",
+})
+
+
+def _get_allowed_zalo_methods() -> Set[str]:
+    extra = os.environ.get("ZALO_CALL_EXTRA_METHODS", "").strip()
+    if not extra:
+        return set(_ALLOWED_ZALO_METHODS)
+    return set(_ALLOWED_ZALO_METHODS) | {m.strip() for m in extra.split(",") if m.strip() and not m.strip().startswith("_")}
 
 _DEFAULT_SUBS: Set[str] = {"qr", "status"}
 
@@ -356,13 +418,12 @@ class WSGateway:
 
     async def _handle_index(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
+        nonce = secrets.token_urlsafe(16)
+        hdrs = {**_security_headers(nonce), "Cache-Control": "no-store"}
         if request.method == "HEAD":
-            return web.Response(status=200, headers={"ETag": _INDEX_ETAG, "Cache-Control": "public, max-age=300"})
-        if request.headers.get("If-None-Match") == _INDEX_ETAG:
-            return web.Response(status=304, headers={"ETag": _INDEX_ETAG, "Cache-Control": "public, max-age=300"})
-        resp = web.Response(text=INDEX_HTML, content_type="text/html", charset="utf-8")
-        resp.headers["ETag"] = _INDEX_ETAG
-        resp.headers["Cache-Control"] = "public, max-age=300"
+            return web.Response(status=200, headers=hdrs)
+        html = INDEX_HTML.replace("__CSP_NONCE__", nonce)
+        resp = web.Response(text=html, content_type="text/html", charset="utf-8", headers=hdrs)
         resp.enable_compression()
         return resp
 
@@ -370,12 +431,11 @@ class WSGateway:
         return web.Response(status=204, headers=_cors_headers(request))
 
     def _build_ws_url(self, request: web.Request, token: str = "") -> str:
-        from urllib.parse import quote
         proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",", 1)[0].strip().lower()
         host = (request.headers.get("X-Forwarded-Host") or request.host or f"127.0.0.1:{self._port}").split(",", 1)[0].strip()
         ws_scheme = "wss" if proto == "https" else "ws"
-        qs = f"?token={quote(token, safe='')}" if token else ""
-        return f"{ws_scheme}://{host}/ws{qs}"
+        # Never embed session tokens in URL query strings; authenticate via HttpOnly cookie or WS first-frame auth.
+        return f"{ws_scheme}://{host}/ws"
 
     async def _handle_auth_login(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
@@ -570,6 +630,9 @@ class WSGateway:
 
     async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         self._last_inbound_ts = time.time()
+        origin = (request.headers.get("Origin") or "").strip()
+        if origin and not _is_origin_allowed(request, origin):
+            return web.Response(status=403, text="forbidden_origin", headers=_security_headers())
         ws = web.WebSocketResponse(heartbeat=45.0, compress=15, max_msg_size=_WS_MAX_MSG_SIZE)
         await ws.prepare(request)
 
@@ -1068,6 +1131,16 @@ class WSGateway:
             return {"name": cmd_name, "status": status}
 
         if op == "session.export":
+            ip = str(meta.get("ip") or "unknown")
+            if ws_auth.is_rate_limited(ip):
+                raise PermissionError("rate_limited")
+            pw = str(d.get("password") or "")
+            if not pw:
+                raise PermissionError("password_required")
+            if not ws_auth.verify_credentials(ws_auth.get_admin_email(), pw):
+                ws_auth.record_login_fail(ip)
+                raise ValueError("invalid_password")
+            ws_auth.clear_login_fails(ip)
             cfg = self._load_login()
             raw = _dumps(cfg).encode("utf-8")
             return {"b64": base64.b64encode(raw).decode("ascii"), "count": len(cfg.get("data", []))}
@@ -1155,8 +1228,8 @@ class WSGateway:
             if client is None:
                 raise ValueError("Chưa có bot nào đang hoạt động")
             method_name = str(d.get("method") or "").strip()
-            if not method_name or method_name.startswith("_") or method_name in _BLOCKED_ZALO_METHODS:
-                raise ValueError(f"Method không được phép: {method_name}")
+            if not method_name or method_name.startswith("_") or method_name not in _get_allowed_zalo_methods():
+                raise PermissionError(f"method_not_allowed:{method_name}")
             fn = getattr(client, method_name, None)
             if not callable(fn):
                 raise ValueError(f"Không tìm thấy method: {method_name}")

@@ -225,6 +225,11 @@ def is_https_request(request: web.Request) -> bool:
     return proto == "https"
 
 
+def _cookie_samesite() -> str:
+    raw = (os.environ.get("AUTH_COOKIE_SAMESITE", "Lax") or "Lax").strip().capitalize()
+    return raw if raw in ("Lax", "Strict") else "Lax"
+
+
 def set_session_cookie(resp: web.StreamResponse, token: str, request: web.Request) -> None:
     resp.set_cookie(
         SESSION_COOKIE_NAME,
@@ -232,7 +237,7 @@ def set_session_cookie(resp: web.StreamResponse, token: str, request: web.Reques
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
         secure=is_https_request(request),
-        samesite="Lax",
+        samesite=_cookie_samesite(),
         path="/",
     )
 
@@ -243,7 +248,7 @@ def clear_session_cookie(resp: web.StreamResponse, request: web.Request) -> None
         path="/",
         httponly=True,
         secure=is_https_request(request),
-        samesite="Lax",
+        samesite=_cookie_samesite(),
     )
 
 
@@ -261,9 +266,10 @@ def extract_token(request: web.Request, body: Optional[dict] = None) -> str:
         t = (request.headers.get(hdr) or "").strip()
         if t:
             return t
-    qt = (request.query.get("token") or "").strip()
-    if qt:
-        return qt
+    if os.environ.get("ALLOW_QUERY_TOKEN") == "1":
+        qt = (request.query.get("token") or "").strip()
+        if qt:
+            return qt
     ct = (request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
     if ct:
         return ct
