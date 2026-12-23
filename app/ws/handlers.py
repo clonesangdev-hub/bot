@@ -260,20 +260,26 @@ def get_effective_owner_id(d: Optional[dict] = None) -> Tuple[str, str]:
     return "admin", req_oid
 
 
+def _entry_matches_id(b: Any, req_id: str) -> bool:
+    if not isinstance(b, dict) or not req_id:
+        return False
+    if str(b.get("author_id") or "") == req_id or str(b.get("imei") or "") == req_id:
+        return True
+    aliases = b.get("alias_uids")
+    return isinstance(aliases, list) and req_id in [str(x).strip() for x in aliases if x]
+
+
 def _resolve_bot_entry_and_uid(hub, d: dict) -> Tuple[Optional[dict], str]:
     """Resolve target bot entry from login.json and strictly enforce owner_user_id isolation."""
     role, owner_id = get_effective_owner_id(d)
-    req_id = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
+    req_id = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or d.get("imei") or "").strip()
     cfg = hub._load_login()
     items = [b for b in cfg.get("data", []) if isinstance(b, dict)]
 
     if owner_id:
         if not req_id:
             raise PermissionError("forbidden_missing_author_id: Thiếu author_id của tài khoản Zalo thuộc quyền sở hữu của bạn.")
-        entry = next(
-            (b for b in items if str(b.get("author_id") or "") == req_id or str(b.get("imei") or "") == req_id),
-            None,
-        )
+        entry = next((b for b in items if _entry_matches_id(b, req_id)), None)
         if not entry:
             raise PermissionError("forbidden_bot_not_found: Tài khoản Zalo này không tồn tại trên API Server.")
         entry_owner = str(entry.get("owner_user_id") or "").strip()
@@ -283,10 +289,7 @@ def _resolve_bot_entry_and_uid(hub, d: dict) -> Tuple[Optional[dict], str]:
 
     entry = None
     if req_id:
-        entry = next(
-            (b for b in items if str(b.get("author_id") or "") == req_id or str(b.get("imei") or "") == req_id),
-            None,
-        )
+        entry = next((b for b in items if _entry_matches_id(b, req_id)), None)
         return entry, (str(entry["author_id"]) if (entry and entry.get("author_id")) else req_id)
 
     entry = next((b for b in items if b.get("is_main_bot")), None) or (items[0] if items else None)
@@ -686,13 +689,19 @@ def handle_bot_dashboard(hub, d: dict) -> Dict[str, Any]:
         live_client = login_data.get_client_by_id(uid)
     is_live = bool(live_client is not None and getattr(live_client, "listening", False))
 
+    _, eff_owner = get_effective_owner_id(d)
     with hub._lock:
-        logs = list(hub._logs)[-60:]
+        if eff_owner:
+            logs = [x for x in hub._logs if str(x.get("uid") or "") == uid][-60:]
+        else:
+            logs = list(hub._logs)[-60:]
 
     return {
         "bot": {
             "author_id": uid,
             "zalo_uid": uid,
+            "alias_uids": [str(x) for x in (entry.get("alias_uids") or []) if x] if entry else [],
+            "owner_user_id": str(entry.get("owner_user_id") or "") if entry else "",
             "zalo_name": (entry.get("username") if entry else None) or (getattr(live_client, "bot", None) if live_client else None) or "Zalo Bot",
             "prefix": (entry.get("prefix") if entry else None) or (getattr(live_client, "prefix", None) if live_client else None) or ",",
             "is_main_bot": is_main,

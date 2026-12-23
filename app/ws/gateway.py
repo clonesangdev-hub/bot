@@ -414,6 +414,7 @@ class WSGateway:
             bots.append({
                 "username": b.get("username"),
                 "author_id": aid,
+                "alias_uids": [str(x).strip() for x in (b.get("alias_uids") or []) if str(x).strip()],
                 "owner_user_id": b_owner,
                 "imei": (str(b.get("imei") or "")[:12] + "...") if b.get("imei") else "",
                 "prefix": b.get("prefix") or ",",
@@ -430,13 +431,20 @@ class WSGateway:
         if not clean_owner:
             return set()
         cfg = self._load_login()
-        return {
-            str(b.get("author_id") or "").strip()
-            for b in cfg.get("data", [])
-            if isinstance(b, dict)
-            and str(b.get("owner_user_id") or "").strip() == clean_owner
-            and str(b.get("author_id") or "").strip()
-        }
+        out: Set[str] = set()
+        for b in cfg.get("data", []):
+            if not isinstance(b, dict):
+                continue
+            if str(b.get("owner_user_id") or "").strip() != clean_owner:
+                continue
+            aid = str(b.get("author_id") or "").strip()
+            if aid:
+                out.add(aid)
+            for al in (b.get("alias_uids") or []):
+                s = str(al or "").strip()
+                if s:
+                    out.add(s)
+        return out
 
     def _schedule_broadcast(self, channel: str, payload_obj: Any) -> None:
         asyncio.ensure_future(self._broadcast(channel, payload_obj))
@@ -1190,7 +1198,7 @@ class WSGateway:
             targets = [
                 b for b in cfg.get("data", [])
                 if isinstance(b, dict)
-                and (not aid or str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)
+                and (not aid or ws_handlers._entry_matches_id(b, aid))
                 and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
                 and isinstance(b.get("session_cookies"), dict)
                 and b["session_cookies"].get("zpw_sek")
@@ -1433,7 +1441,7 @@ class WSGateway:
             targets = [
                 b for b in items
                 if isinstance(b, dict)
-                and (not aid or str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)
+                and (not aid or ws_handlers._entry_matches_id(b, aid))
                 and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
                 and isinstance(b.get("session_cookies"), dict)
                 and b["session_cookies"].get("zpw_sek")
@@ -1458,7 +1466,7 @@ class WSGateway:
             stopped = await self._exec(login_data.stop_bot_by_id, aid)
             cfg = self._load_login()
             for b in cfg.get("data", []):
-                if isinstance(b, dict) and (aid is None or str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid):
+                if isinstance(b, dict) and (aid is None or ws_handlers._entry_matches_id(b, aid)):
                     if not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner:
                         b["status"] = False
             self._save_login(cfg)
@@ -1475,7 +1483,7 @@ class WSGateway:
             bot = next((
                 b for b in cfg.get("data", [])
                 if isinstance(b, dict)
-                and (str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)
+                and ws_handlers._entry_matches_id(b, aid)
                 and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
             ), None)
             if not bot:
@@ -1515,7 +1523,7 @@ class WSGateway:
                 b for b in cfg.get("data", [])
                 if not (
                     isinstance(b, dict)
-                    and (str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)
+                    and ws_handlers._entry_matches_id(b, aid)
                     and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
                 )
             ]
@@ -1539,7 +1547,7 @@ class WSGateway:
                     b for b in cfg.get("data", [])
                     if not (
                         isinstance(b, dict)
-                        and str(b.get("author_id") or "") == aid
+                        and ws_handlers._entry_matches_id(b, aid)
                         and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
                     )
                 ]

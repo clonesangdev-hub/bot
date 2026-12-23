@@ -109,10 +109,17 @@ def save_username_to_config(username: str, author_id: str, imei: str) -> None:
             if "data" not in data:
                 data["data"] = []
             updated = False
+            new_aid = str(author_id or "").strip()
             for user in data["data"]:
-                if user.get("imei") == imei or user.get("author_id") == author_id:
+                if user.get("imei") == imei or str(user.get("author_id") or "") == new_aid:
+                    old_aid = str(user.get("author_id") or "").strip()
+                    aliases = [str(x).strip() for x in (user.get("alias_uids") or []) if str(x).strip()]
+                    if old_aid and old_aid != new_aid and old_aid not in aliases:
+                        aliases.append(old_aid)
+                    if aliases:
+                        user["alias_uids"] = aliases[-5:]
                     user["username"] = username
-                    user["author_id"] = author_id
+                    user["author_id"] = new_aid or old_aid
                     tmp_path = f"{logindb}.tmp.{threading.get_ident()}"
                     try:
                         parent = os.path.dirname(logindb)

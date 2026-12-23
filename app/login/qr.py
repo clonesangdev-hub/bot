@@ -94,7 +94,11 @@ def _save_qr_account(
         (
             i for i, it in enumerate(data["data"])
             if isinstance(it, dict)
-            and ((uid and str(it.get("author_id") or "") == uid) or it.get("imei") == imei)
+            and (
+                (uid and str(it.get("author_id") or "") == uid)
+                or (uid and isinstance(it.get("alias_uids"), list) and uid in [str(x) for x in it["alias_uids"] if x])
+                or it.get("imei") == imei
+            )
         ),
         None,
     )
@@ -103,6 +107,7 @@ def _save_qr_account(
         for i, it in enumerate(data["data"])
         if i != existing_idx
     )
+    alias_uids: List[str] = []
     if existing_idx is not None:
         prev = data["data"][existing_idx]
         prev_owner = str(prev.get("owner_user_id") or "").strip()
@@ -114,6 +119,10 @@ def _save_qr_account(
         keep_main = bool(prev.get("is_main_bot")) or (not has_active_main)
         keep_prefix = (str(custom_prefix or "").strip()[:5]) or prev.get("prefix") or prefix
         final_owner = clean_owner or prev_owner
+        alias_uids = [str(x).strip() for x in (prev.get("alias_uids") or []) if str(x).strip()]
+        prev_aid = str(prev.get("author_id") or "").strip()
+        if prev_aid and uid and prev_aid != uid and prev_aid not in alias_uids:
+            alias_uids.append(prev_aid)
     else:
         keep_main = not has_active_main
         keep_prefix = prefix
@@ -122,6 +131,7 @@ def _save_qr_account(
     entry = {
         "username": display_name,
         "author_id": uid,
+        "alias_uids": alias_uids[-5:],
         "owner_user_id": final_owner,
         "imei": imei,
         "prefix": keep_prefix,
@@ -448,6 +458,8 @@ class QRLoginManager:
                 _cleanup_qr_files()
                 acct_public = {
                     "uid": entry.get("author_id"),
+                    "alias_uids": entry.get("alias_uids") or [],
+                    "imei": entry.get("imei") or "",
                     "username": entry.get("username") or "Zalo User",
                     "prefix": entry.get("prefix") or ",",
                     "owner_user_id": entry.get("owner_user_id") or "",

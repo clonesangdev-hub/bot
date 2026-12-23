@@ -531,23 +531,20 @@ def waiting_confirm(code, sessions, max_wait=60, stop_event=None):
                 if zpw_sek_val:
                     imei = generate_zalo_uuid()
                     print("[waiting_confirm] Lấy zpw_sek thành công!")
-                    uid = extract_uid_from_cookies(sessions, cookies_snapshot=all_cookies)
-                    if uid:
-                        print(f"[waiting_confirm] ✅ UID extracted from cookie snapshot: {uid}")
+                    uid = None
                     display_name = None
                     try:
                         user_info = get_user_info(sessions)
                         if user_info:
-                            if not uid:
-                                uid = (
-                                    user_info.get("userId")
-                                    or user_info.get("uid")
-                                    or user_info.get("user_id")
-                                    or user_info.get("id")
-                                    or None
-                                )
-                                if uid:
-                                    uid = str(uid)
+                            uid = (
+                                user_info.get("userId")
+                                or user_info.get("uid")
+                                or user_info.get("user_id")
+                                or user_info.get("id")
+                                or None
+                            )
+                            if uid:
+                                uid = str(uid).strip()
                             display_name = (
                                 user_info.get("name")
                                 or user_info.get("displayName")
@@ -557,34 +554,24 @@ def waiting_confirm(code, sessions, max_wait=60, stop_event=None):
                                 or ""
                             )
                             if uid:
-                                print(f"[waiting_confirm] ✅ User: {display_name} ({uid})")
+                                print(f"[waiting_confirm] ✅ User from get_user_info: {display_name} ({uid})")
                             else:
                                 print(f"[waiting_confirm] ⚠️  User info retrieved but NO UID field found")
                                 print(f"[waiting_confirm] Available keys: {list(user_info.keys())}")
-                                print(f"[waiting_confirm] Attempting to extract UID from cookies (post-userinfo)...")
-                                uid = extract_uid_from_cookies(sessions)
-                                if uid:
-                                    print(f"[waiting_confirm] ✅ UID extracted from cookies: {uid}")
-                                else:
-                                    print(f"[waiting_confirm] ❌ Could not extract UID from cookies either")
                         else:
                             print("[waiting_confirm] ⚠️  get_user_info() returned None")
-                            if not uid:
-                                print("[waiting_confirm] Attempting to extract UID from cookies...")
-                                uid = extract_uid_from_cookies(sessions)
-                                if uid:
-                                    print(f"[waiting_confirm] ✅ UID extracted from cookies: {uid}")
                     except Exception as ue:
                         print(f"[waiting_confirm] ❌ Error getting user info: {ue}")
                         import traceback
                         traceback.print_exc()
-                        if not uid:
-                            try:
-                                uid = extract_uid_from_cookies(sessions, cookies_snapshot=all_cookies)
-                                if uid:
-                                    print(f"[waiting_confirm] ✅ UID extracted from cookies (fallback): {uid}")
-                            except:
-                                pass
+
+                    if not uid:
+                        uid = extract_uid_from_cookies(sessions, cookies_snapshot=all_cookies)
+                        if uid:
+                            uid = str(uid).strip()
+                            print(f"[waiting_confirm] ✅ UID fallback from cookies: {uid}")
+                        else:
+                            print("[waiting_confirm] ❌ Could not extract UID from cookies either")
                     return {
                         "imei":    imei,
                         "cookie":  {"zpw_sek": zpw_sek_val},
