@@ -162,10 +162,21 @@ def clear_login_fails(ip: str) -> None:
         _fail_hits.pop(ip, None)
 
 
-def create_session_token(email: Optional[str] = None, ttl: int = SESSION_TTL_SECONDS) -> str:
+def create_session_token(
+    email: Optional[str] = None,
+    ttl: int = SESSION_TTL_SECONDS,
+    role: str = "admin",
+    owner_user_id: str = "",
+) -> str:
     now = int(time.time())
+    clean_role = "user" if str(role or "").strip().lower() == "user" else "admin"
+    clean_oid = str(owner_user_id or "").strip() if clean_role == "user" else ""
+    if clean_role == "user" and not clean_oid:
+        raise ValueError("owner_user_id_required_for_user_token")
     payload = {
-        "u": (email or get_admin_email()).strip().lower(),
+        "u": (f"web_user:{clean_oid}" if clean_role == "user" else (email or get_admin_email()).strip().lower()),
+        "r": clean_role,
+        "oid": clean_oid,
         "iat": now,
         "exp": now + max(60, int(ttl)),
         "jti": secrets.token_hex(12),
@@ -207,7 +218,12 @@ def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
         if exp < now:
             return None
         u = str(payload.get("u") or "").strip().lower()
-        if not hmac.compare_digest(u.encode("utf-8"), get_admin_email().encode("utf-8")):
+        r = "user" if str(payload.get("r") or "").strip().lower() == "user" else "admin"
+        oid = str(payload.get("oid") or "").strip()
+        if r == "user":
+            if not oid or u != f"web_user:{oid.lower()}":
+                return None
+        elif not hmac.compare_digest(u.encode("utf-8"), get_admin_email().encode("utf-8")):
             return None
         jti = str(payload.get("jti") or "")
         with _lock:
@@ -288,17 +304,29 @@ def extract_token(request: web.Request, body: Optional[dict] = None) -> str:
     return ""
 
 
+def get_request_auth_context(
+    request: web.Request,
+    body: Optional[dict] = None,
+    ws_token: str = "",
+) -> Tuple[bool, str, Optional[str], str, str]:
+    """Return (authed, method, email, role, owner_user_id)."""
+    tok = extract_token(request, body=body)
+    if tok:
+        sess = verify_session_token(tok)
+        if sess is not None:
+            role = "user" if str(sess.get("r") or "").strip().lower() == "user" else "admin"
+            oid = str(sess.get("oid") or "").strip() if role == "user" else ""
+            return True, ("user_session" if role == "user" else "session"), str(sess.get("u") or get_admin_email()), role, oid
+        if ws_token and hmac.compare_digest(tok.encode("utf-8"), ws_token.encode("utf-8")):
+            return True, "ws_token", get_admin_email(), "admin", ""
+    return False, "", None, "guest", ""
+
+
 def is_request_authed(
     request: web.Request,
     body: Optional[dict] = None,
     ws_token: str = "",
 ) -> Tuple[bool, str, Optional[str]]:
     """Return (authed, method, email) for session token or optional WS_TOKEN."""
-    tok = extract_token(request, body=body)
-    if tok:
-        sess = verify_session_token(tok)
-        if sess is not None:
-            return True, "session", str(sess.get("u") or get_admin_email())
-        if ws_token and hmac.compare_digest(tok.encode("utf-8"), ws_token.encode("utf-8")):
-            return True, "ws_token", get_admin_email()
-    return False, "", None
+    authed, method, email, _, _ = get_request_auth_context(request, body=body, ws_token=ws_token)
+    return authed, method, email

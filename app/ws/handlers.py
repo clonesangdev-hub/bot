@@ -1,4 +1,5 @@
 import base64
+import contextvars
 import io
 import json
 import os
@@ -228,11 +229,57 @@ def _build_group_members_list(
     return members, resolved_count
 
 
+_OWNER_CTX: contextvars.ContextVar[Dict[str, str]] = contextvars.ContextVar(
+    "ws_owner_ctx", default={"role": "admin", "owner_id": ""}
+)
+
+
+def set_owner_context(role: str = "admin", owner_id: str = ""):
+    clean_role = "user" if str(role or "").strip().lower() == "user" else "admin"
+    clean_oid = str(owner_id or "").strip() if clean_role == "user" else str(owner_id or "").strip()
+    return _OWNER_CTX.set({"role": clean_role, "owner_id": clean_oid})
+
+
+def reset_owner_context(token) -> None:
+    try:
+        _OWNER_CTX.reset(token)
+    except Exception:
+        pass
+
+
+def get_effective_owner_id(d: Optional[dict] = None) -> Tuple[str, str]:
+    """Return (role, effective_owner_id). User role always enforces its own owner_id."""
+    ctx = _OWNER_CTX.get()
+    role = str(ctx.get("role") or "admin").strip().lower()
+    ctx_oid = str(ctx.get("owner_id") or "").strip()
+    if role == "user":
+        if not ctx_oid:
+            raise PermissionError("forbidden_owner")
+        return "user", ctx_oid
+    req_oid = str((d or {}).get("owner_user_id") or (d or {}).get("scope_user_id") or ctx_oid or "").strip()
+    return "admin", req_oid
+
+
 def _resolve_bot_entry_and_uid(hub, d: dict) -> Tuple[Optional[dict], str]:
-    """Resolve target bot entry from login.json and its UID (never override explicit req_id)."""
+    """Resolve target bot entry from login.json and strictly enforce owner_user_id isolation."""
+    role, owner_id = get_effective_owner_id(d)
     req_id = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
     cfg = hub._load_login()
     items = [b for b in cfg.get("data", []) if isinstance(b, dict)]
+
+    if owner_id:
+        if not req_id:
+            raise PermissionError("forbidden_missing_author_id: Thiếu author_id của tài khoản Zalo thuộc quyền sở hữu của bạn.")
+        entry = next(
+            (b for b in items if str(b.get("author_id") or "") == req_id or str(b.get("imei") or "") == req_id),
+            None,
+        )
+        if not entry:
+            raise PermissionError("forbidden_bot_not_found: Tài khoản Zalo này không tồn tại trên API Server.")
+        entry_owner = str(entry.get("owner_user_id") or "").strip()
+        if entry_owner != owner_id:
+            raise PermissionError("forbidden_bot_owner: Bạn không có quyền xem hoặc điều khiển tài khoản Zalo không do tài khoản web của bạn đăng nhập.")
+        return entry, (str(entry["author_id"]) if entry.get("author_id") else req_id)
 
     entry = None
     if req_id:
@@ -1170,8 +1217,14 @@ def handle_adv_broadcast(hub, d: dict) -> Dict[str, Any]:
 
 
 def _resolve_bg_target(hub, d: dict) -> Tuple[str, str]:
+    _, owner_id = get_effective_owner_id(d)
     req_scope = str(d.get("scope") or "").strip().lower()
     explicit_uid = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
+    if owner_id:
+        if req_scope == "global" or bool(d.get("global")):
+            raise PermissionError("forbidden_global_bg")
+        _, uid = _resolve_bot_entry_and_uid(hub, d)
+        return _safe_id(uid), "account"
     if req_scope == "global":
         return "", "global"
     if req_scope == "account":
@@ -1190,9 +1243,12 @@ def handle_bg_get(hub, d: dict) -> Dict[str, Any]:
 
 
 def handle_bg_set(hub, d: dict) -> Dict[str, Any]:
+    _, owner_id = get_effective_owner_id(d)
     req_scope = str(d.get("scope") or "").strip().lower()
     explicit_uid = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
-    use_account = (req_scope == "account") or (req_scope != "global" and bool(explicit_uid))
+    if owner_id and (req_scope == "global" or bool(d.get("global"))):
+        raise PermissionError("forbidden_global_bg")
+    use_account = bool(owner_id) or (req_scope == "account") or (req_scope != "global" and bool(explicit_uid))
     uid = ""
     if use_account:
         _, uid = _resolve_bot_entry_and_uid(hub, d)
@@ -1250,9 +1306,12 @@ def handle_bg_set(hub, d: dict) -> Dict[str, Any]:
 
 
 def handle_bg_reset(hub, d: dict) -> Dict[str, Any]:
+    _, owner_id = get_effective_owner_id(d)
     req_scope = str(d.get("scope") or "").strip().lower()
     explicit_uid = str(d.get("author_id") or d.get("bot_id") or d.get("uid") or "").strip()
-    use_account = (req_scope == "account") or (req_scope != "global" and bool(explicit_uid))
+    if owner_id and (req_scope == "global" or bool(d.get("global"))):
+        raise PermissionError("forbidden_global_bg")
+    use_account = bool(owner_id) or (req_scope == "account") or (req_scope != "global" and bool(explicit_uid))
     uid = ""
     if use_account:
         _, uid = _resolve_bot_entry_and_uid(hub, d)
@@ -1519,6 +1578,7 @@ def handle_bot_manual_login(hub, d: dict) -> Dict[str, Any]:
     from app.login.utils import parse_cookie_input
     from app.login import data as login_data
 
+    _, owner_id = get_effective_owner_id(d)
     imei = str(d.get("imei") or "").strip()
     cookie_raw = d.get("cookie") or d.get("session_cookies") or ""
     if not imei or len(imei) < 10:
@@ -1543,6 +1603,13 @@ def handle_bot_manual_login(hub, d: dict) -> Dict[str, Any]:
         ),
         None,
     )
+    if idx is not None and owner_id:
+        prev_owner = str(items[idx].get("owner_user_id") or "").strip()
+        prev_active = bool(items[idx].get("status") is True)
+        if prev_owner and prev_owner != owner_id and prev_active:
+            raise PermissionError("forbidden_bot_owner: Tài khoản Zalo này đang thuộc về người dùng khác!")
+        if not prev_owner and prev_active:
+            raise PermissionError("forbidden_bot_owner: Tài khoản Zalo này đang hoạt động dưới quyền Admin trên Server!")
     has_active_main = any(
         isinstance(it, dict) and it.get("is_main_bot") and it.get("status") is True
         for i, it in enumerate(items)
@@ -1555,9 +1622,11 @@ def handle_bot_manual_login(hub, d: dict) -> Dict[str, Any]:
     else:
         is_main = not has_active_main
 
+    final_owner = owner_id or (str(items[idx].get("owner_user_id") or "").strip() if idx is not None else "")
     entry = {
         "username": d.get("username") or (items[idx].get("username") if idx is not None else None),
         "author_id": aid_in or (items[idx].get("author_id") if idx is not None else None),
+        "owner_user_id": final_owner,
         "imei": imei,
         "prefix": prefix,
         "session_cookies": session_cookies,
@@ -1577,7 +1646,8 @@ def handle_bot_manual_login(hub, d: dict) -> Dict[str, Any]:
     msg = "Đã lưu session"
     if d.get("start", True):
         started, msg = login_data.start_bot_item(entry)
-    return {"saved": True, "started": started, "msg": msg, "bots": hub._list_bots_data()}
+    bots_out = hub._list_bots_data(owner_id=owner_id) if owner_id else hub._list_bots_data()
+    return {"saved": True, "started": started, "msg": msg, "bots": bots_out}
 
 
 def handle_zalo_react(hub, d: dict) -> Dict[str, Any]:
@@ -2518,6 +2588,10 @@ def handle_account_settings_copy(hub, d: dict) -> Dict[str, Any]:
         raise ValueError("Thiếu from_author_id hoặc to_author_id")
     if src_uid == dst_uid:
         raise ValueError("Tài khoản nguồn và đích không được trùng nhau")
+    _, owner_id = get_effective_owner_id(d)
+    if owner_id:
+        _resolve_bot_entry_and_uid(hub, {"author_id": src_uid, "owner_user_id": owner_id})
+        _resolve_bot_entry_and_uid(hub, {"author_id": dst_uid, "owner_user_id": owner_id})
     copy_adv = bool(d.get("copyAdv", True))
     copy_global = bool(d.get("copyGlobal", True))
     copy_style = bool(d.get("copyStyle", True))

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextvars
 import hashlib
 import inspect
 import json
@@ -206,6 +207,21 @@ _CORE_OPS: Set[str] = {
     "api.config.get", "api.config.update", "api.docs",
 }
 
+_ADMIN_ONLY_OPS: Set[str] = {
+    "api.config.update",
+    "session.export",
+    "session.import",
+    "data.clear",
+    "system.health",
+    "system.cache.clear",
+    "system.turso.sync",
+    "checkin.config.get",
+    "checkin.config.update",
+    "checkin.test",
+    "checkin.users.list",
+    "checkin.users.manage",
+}
+
 _OP_TO_GROUP: Dict[str, str] = {
     op: grp for grp, ops in API_GROUPS.items() for op in ops
 }
@@ -372,18 +388,22 @@ class WSGateway:
             "turso": turso_store.status(),
         }
 
-    def add_log(self, level: str, msg: str) -> None:
-        entry = {"t": int(time.time()), "lv": str(level)[:8], "m": str(msg)[:240]}
+    def add_log(self, level: str, msg: str, bot_uid: str = "") -> None:
+        entry = {"t": int(time.time()), "lv": str(level)[:8], "m": str(msg)[:240], "uid": str(bot_uid or "")}
         with self._lock:
             self._logs.append(entry)
         self.publish("log", entry)
 
-    def _list_bots_data(self) -> list:
+    def _list_bots_data(self, owner_id: str = "") -> list:
         from app.login import data as login_data
+        clean_owner = str(owner_id or "").strip()
         cfg = self._load_login()
         bots = []
         for b in cfg.get("data", []):
             if not isinstance(b, dict):
+                continue
+            b_owner = str(b.get("owner_user_id") or "").strip()
+            if clean_owner and b_owner != clean_owner:
                 continue
             aid = b.get("author_id")
             is_main = bool(b.get("is_main_bot"))
@@ -394,6 +414,7 @@ class WSGateway:
             bots.append({
                 "username": b.get("username"),
                 "author_id": aid,
+                "owner_user_id": b_owner,
                 "imei": (str(b.get("imei") or "")[:12] + "...") if b.get("imei") else "",
                 "prefix": b.get("prefix") or ",",
                 "is_main_bot": is_main,
@@ -404,8 +425,21 @@ class WSGateway:
             })
         return bots
 
-    def _schedule_broadcast(self, channel: str, payload: str) -> None:
-        asyncio.ensure_future(self._broadcast(channel, payload))
+    def _owned_uids_set(self, owner_id: str) -> Set[str]:
+        clean_owner = str(owner_id or "").strip()
+        if not clean_owner:
+            return set()
+        cfg = self._load_login()
+        return {
+            str(b.get("author_id") or "").strip()
+            for b in cfg.get("data", [])
+            if isinstance(b, dict)
+            and str(b.get("owner_user_id") or "").strip() == clean_owner
+            and str(b.get("author_id") or "").strip()
+        }
+
+    def _schedule_broadcast(self, channel: str, payload_obj: Any) -> None:
+        asyncio.ensure_future(self._broadcast(channel, payload_obj))
 
     def publish(self, channel: str, data: Any, force: bool = False) -> None:
         loop = self._loop
@@ -419,13 +453,15 @@ class WSGateway:
         elif channel == "status":
             self._last_status_pub = time.time()
         try:
-            payload = _dumps({"ev": channel, "d": data})
-            loop.call_soon_threadsafe(self._schedule_broadcast, channel, payload)
+            loop.call_soon_threadsafe(self._schedule_broadcast, channel, {"ev": channel, "d": data})
         except Exception:
             pass
 
-    async def _broadcast(self, channel: str, payload: str) -> None:
+    async def _broadcast(self, channel: str, obj: dict) -> None:
         dead = []
+        data = obj.get("d") if isinstance(obj, dict) else None
+        payload = _dumps(obj)
+        owner_cache: Dict[str, Set[str]] = {}
         for ws, meta in list(self._clients.items()):
             if ws.closed:
                 dead.append(ws)
@@ -434,6 +470,22 @@ class WSGateway:
                 continue
             if channel not in meta.get("subs", ()):
                 continue
+            if meta.get("role") == "user":
+                uid_owner = str(meta.get("owner_user_id") or "").strip()
+                if not uid_owner:
+                    continue
+                if channel == "qr":
+                    ev_owner = str((data or {}).get("owner_user_id") or "").strip() if isinstance(data, dict) else ""
+                    if ev_owner != uid_owner:
+                        continue
+                elif channel in ("msg", "out", "event", "log"):
+                    ev_bot = str((data or {}).get("bot_uid") or (data or {}).get("uid") or "").strip() if isinstance(data, dict) else ""
+                    if uid_owner not in owner_cache:
+                        owner_cache[uid_owner] = self._owned_uids_set(uid_owner)
+                    if not ev_bot or ev_bot not in owner_cache[uid_owner]:
+                        continue
+                elif channel == "status":
+                    continue
             try:
                 await ws.send_str(payload)
             except Exception:
@@ -582,7 +634,7 @@ class WSGateway:
     async def _handle_auth_me(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
         headers = {**_cors_headers(request), "Cache-Control": "no-store"}
-        authed, method, email = ws_auth.is_request_authed(request, ws_token=self._ws_token)
+        authed, method, email, role, owner_uid = ws_auth.get_request_auth_context(request, ws_token=self._ws_token)
         return web.Response(
             status=200,
             text=_dumps({
@@ -590,10 +642,121 @@ class WSGateway:
                 "authenticated": bool(authed),
                 "method": method or None,
                 "email": email if authed else None,
+                "role": role if authed else "guest",
+                "owner_user_id": owner_uid if (authed and role == "user") else "",
             }),
             content_type="application/json",
             headers=headers,
         )
+
+    async def _handle_web_user_token(self, request: web.Request) -> web.Response:
+        """Admin-only endpoint to mint scoped user tokens bound to a single web user_id."""
+        self._last_inbound_ts = time.time()
+        headers = {**_cors_headers(request), "Cache-Control": "no-store"}
+        body: Dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                raw_json = await request.json()
+                if isinstance(raw_json, dict):
+                    body = raw_json
+            except Exception:
+                pass
+        authed, _, _, role, _ = ws_auth.get_request_auth_context(request, body=body, ws_token=self._ws_token)
+        if not authed or role != "admin":
+            return web.Response(status=401 if not authed else 403, text=_dumps({"ok": False, "e": "admin_required"}), content_type="application/json", headers=headers)
+        owner_uid = str(body.get("owner_user_id") or body.get("user_id") or "").strip()
+        if not owner_uid:
+            return web.Response(status=400, text=_dumps({"ok": False, "e": "missing_owner_user_id"}), content_type="application/json", headers=headers)
+        ttl = max(300, min(ws_auth.SESSION_TTL_SECONDS, int(body.get("ttl") or 86400)))
+        tok = ws_auth.create_session_token(ttl=ttl, role="user", owner_user_id=owner_uid)
+        return web.Response(
+            status=200,
+            text=_dumps({"ok": True, "token": tok, "role": "user", "owner_user_id": owner_uid, "expires_in": ttl}),
+            content_type="application/json",
+            headers=headers,
+        )
+
+    async def _handle_qr_start_http(self, request: web.Request) -> web.Response:
+        """Initialize Zalo QR login session via API Server HTTP endpoint."""
+        self._last_inbound_ts = time.time()
+        self._maybe_capture_public_url(request)
+        headers = {**_cors_headers(request), "Cache-Control": "no-store"}
+        body: Dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                raw_json = await request.json()
+                if isinstance(raw_json, dict):
+                    body = raw_json
+            except Exception:
+                pass
+        authed, _, _, role, token_owner = ws_auth.get_request_auth_context(request, body=body, ws_token=self._ws_token)
+        if not authed:
+            return web.Response(status=401, text=_dumps({"ok": False, "e": "unauthorized"}), content_type="application/json", headers=headers)
+        eff_owner = token_owner if role == "user" else str(body.get("owner_user_id") or "").strip()
+        from app.login.qr import qr_manager
+        max_att = body.get("max_attempts")
+        try:
+            snap = qr_manager.start(
+                max_attempts=int(max_att) if max_att else None,
+                force=bool(body.get("force", True)),
+                owner_user_id=eff_owner,
+                session_id=str(body.get("session_id") or "").strip(),
+                prefix=str(body.get("prefix") or ",").strip()[:5],
+                allow_claim_unowned=bool(role == "admin" and not eff_owner),
+            )
+        except Exception as err:
+            return web.Response(status=409, text=_dumps({"ok": False, "e": str(err)}), content_type="application/json", headers=headers)
+
+        wait_sec = min(15.0, max(0.0, float(body.get("wait_sec", 8.0) or 8.0)))
+        deadline = time.time() + wait_sec
+        while time.time() < deadline:
+            cur = qr_manager.snapshot(include_img=True)
+            if cur.get("status") in ("waiting_scan", "confirmed", "error", "cancelled") and (cur.get("status") != "waiting_scan" or cur.get("img")):
+                snap = cur
+                break
+            await asyncio.sleep(0.25)
+        else:
+            snap = qr_manager.snapshot(include_img=True)
+
+        return web.Response(status=200, text=_dumps({"ok": True, "d": snap}), content_type="application/json", headers=headers)
+
+    async def _handle_qr_status_http(self, request: web.Request) -> web.Response:
+        self._last_inbound_ts = time.time()
+        headers = {**_cors_headers(request), "Cache-Control": "no-store"}
+        authed, _, _, role, token_owner = ws_auth.get_request_auth_context(request, ws_token=self._ws_token)
+        if not authed:
+            return web.Response(status=401, text=_dumps({"ok": False, "e": "unauthorized"}), content_type="application/json", headers=headers)
+        from app.login.qr import qr_manager
+        include_img = str(request.query.get("include_img") or "1").lower() not in ("0", "false")
+        snap = qr_manager.snapshot(include_img=include_img)
+        eff_owner = token_owner if role == "user" else str(request.query.get("owner_user_id") or "").strip()
+        snap_owner = str(snap.get("owner_user_id") or "").strip()
+        if eff_owner and snap_owner and snap_owner != eff_owner:
+            snap = {"status": "busy", "msg": "Server đang xử lý phiên QR của người dùng khác.", "img": None, "owner_user_id": ""}
+        return web.Response(status=200, text=_dumps({"ok": True, "d": snap}), content_type="application/json", headers=headers)
+
+    async def _handle_qr_cancel_http(self, request: web.Request) -> web.Response:
+        self._last_inbound_ts = time.time()
+        headers = {**_cors_headers(request), "Cache-Control": "no-store"}
+        body: Dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                raw_json = await request.json()
+                if isinstance(raw_json, dict):
+                    body = raw_json
+            except Exception:
+                pass
+        authed, _, _, role, token_owner = ws_auth.get_request_auth_context(request, body=body, ws_token=self._ws_token)
+        if not authed:
+            return web.Response(status=401, text=_dumps({"ok": False, "e": "unauthorized"}), content_type="application/json", headers=headers)
+        from app.login.qr import qr_manager
+        eff_owner = token_owner if role == "user" else str(body.get("owner_user_id") or "").strip()
+        snap = qr_manager.snapshot(include_img=False)
+        snap_owner = str(snap.get("owner_user_id") or "").strip()
+        if eff_owner and snap_owner and snap_owner != eff_owner:
+            return web.Response(status=403, text=_dumps({"ok": False, "e": "forbidden_qr_owner"}), content_type="application/json", headers=headers)
+        res = qr_manager.cancel()
+        return web.Response(status=200, text=_dumps({"ok": True, "d": res}), content_type="application/json", headers=headers)
 
     async def _handle_ws_connect(self, request: web.Request) -> web.Response:
         """Ultra-lightweight 1-shot POST handshake returning the WebSocket URL (protected)."""
@@ -609,7 +772,7 @@ class WSGateway:
             except Exception:
                 pass
 
-        authed, method, email = ws_auth.is_request_authed(request, body=body, ws_token=self._ws_token)
+        authed, method, email, role, owner_uid = ws_auth.get_request_auth_context(request, body=body, ws_token=self._ws_token)
         issued_token = ""
         if not authed and (body.get("email") or body.get("username") or body.get("password")):
             ip = ws_auth.get_client_ip(request)
@@ -627,7 +790,9 @@ class WSGateway:
                 authed = True
                 method = "credentials"
                 email = ws_auth.get_admin_email()
-                issued_token = ws_auth.create_session_token(email)
+                role = "admin"
+                owner_uid = ""
+                issued_token = ws_auth.create_session_token(email, role="admin")
             else:
                 ws_auth.record_login_fail(ip)
 
@@ -643,19 +808,42 @@ class WSGateway:
         ws_url = self._build_ws_url(request, token=tok_for_url)
 
         from app.login.qr import qr_manager
-        client = self._resolve_client(None)
-        payload: Dict[str, Any] = {
-            "ok": True,
-            "ws_url": ws_url,
-            "path": "/ws",
-            "port": self._port,
-            "email": email,
-            "auth_method": method,
-            "bot_live": bool(client is not None and getattr(client, "listening", False)),
-            "api_enabled": bool(self._api_cfg.get("enabled", True)),
-            "uid": str(getattr(client, "uid", "") or ""),
-            "qr_status": qr_manager.snapshot(include_img=False).get("status", "idle"),
-        }
+        eff_owner = owner_uid if role == "user" else str(body.get("owner_user_id") or "").strip()
+        if eff_owner:
+            user_bots = self._list_bots_data(owner_id=eff_owner)
+            live_bot = next((b for b in user_bots if b.get("_live")), user_bots[0] if user_bots else None)
+            qr_snap = qr_manager.snapshot(include_img=False)
+            qr_status = qr_snap.get("status", "idle") if str(qr_snap.get("owner_user_id") or "") == eff_owner else "idle"
+            payload: Dict[str, Any] = {
+                "ok": True,
+                "ws_url": ws_url,
+                "path": "/ws",
+                "port": self._port,
+                "email": email,
+                "role": "user",
+                "owner_user_id": eff_owner,
+                "auth_method": method,
+                "bot_live": bool(live_bot and live_bot.get("_live")),
+                "api_enabled": bool(self._api_cfg.get("enabled", True)),
+                "uid": str((live_bot or {}).get("author_id") or ""),
+                "qr_status": qr_status,
+            }
+        else:
+            client = self._resolve_client(None)
+            payload = {
+                "ok": True,
+                "ws_url": ws_url,
+                "path": "/ws",
+                "port": self._port,
+                "email": email,
+                "role": role,
+                "owner_user_id": "",
+                "auth_method": method,
+                "bot_live": bool(client is not None and getattr(client, "listening", False)),
+                "api_enabled": bool(self._api_cfg.get("enabled", True)),
+                "uid": str(getattr(client, "uid", "") or ""),
+                "qr_status": qr_manager.snapshot(include_img=False).get("status", "idle"),
+            }
         if issued_token:
             payload["token"] = issued_token
         resp = web.Response(
@@ -678,11 +866,16 @@ class WSGateway:
     async def _handle_bg_preview(self, request: web.Request) -> web.Response:
         self._last_inbound_ts = time.time()
         headers = _cors_headers(request)
-        authed, _, _ = ws_auth.is_request_authed(request, ws_token=self._ws_token)
+        authed, _, _, role, token_owner = ws_auth.get_request_auth_context(request, ws_token=self._ws_token)
         if not authed:
             return web.Response(status=401, text="unauthorized", headers=headers)
         from src.services.pillow.globalBg import get_global_bg_path
         req_uid = (request.query.get("uid") or "").strip()
+        req_owner = (request.query.get("owner_user_id") or "").strip()
+        eff_owner = token_owner if role == "user" else req_owner
+        if eff_owner:
+            if not req_uid or req_uid not in self._owned_uids_set(eff_owner):
+                return web.Response(status=403, text="forbidden_bot_owner", headers=headers)
         bg_path = get_global_bg_path(req_uid)
         if not bg_path or not os.path.isfile(bg_path):
             return web.Response(status=404, text="no_bg", headers=headers)
@@ -710,11 +903,13 @@ class WSGateway:
         ws = web.WebSocketResponse(heartbeat=45.0, compress=15, max_msg_size=_WS_MAX_MSG_SIZE)
         await ws.prepare(request)
 
-        authed, _, email = ws_auth.is_request_authed(request, ws_token=self._ws_token)
+        authed, _, email, role, owner_uid = ws_auth.get_request_auth_context(request, ws_token=self._ws_token)
         self._clients[ws] = {
             "subs": set(_DEFAULT_SUBS),
             "authed": bool(authed),
             "email": email,
+            "role": role,
+            "owner_user_id": owner_uid,
             "ip": ws_auth.get_client_ip(request),
             "req_base_url": self._build_base_url(request),
             "req_ws_url": self._build_ws_url(request),
@@ -737,21 +932,45 @@ class WSGateway:
 
     async def _send_welcome(self, ws: web.WebSocketResponse) -> None:
         from app.login.qr import qr_manager
-        from app.login import data as login_data
+        meta = self._clients.get(ws) or {}
+        role = str(meta.get("role") or "admin")
+        owner_uid = str(meta.get("owner_user_id") or "").strip()
         qr_snap = qr_manager.snapshot(include_img=True)
+        if role == "user":
+            if str(qr_snap.get("owner_user_id") or "").strip() != owner_uid:
+                qr_snap = {"status": "idle", "msg": "", "img": None, "owner_user_id": ""}
+            bots = self._list_bots_data(owner_id=owner_uid)
+            owned_uids = {str(b.get("author_id") or "").strip() for b in bots if b.get("author_id")}
+            items = [
+                it for it in ws_store.list_items(limit=60)
+                if isinstance(it, dict) and str(it.get("bot_uid") or "").strip() in owned_uids
+            ][:30]
+            welcome_status = {
+                "uptime": int(time.time() - self._started_at),
+                "bots": {"total": len(bots), "live": sum(1 for b in bots if b.get("_live"))},
+                "qr_status": qr_snap.get("status", "idle"),
+                "api_enabled": bool(self._api_cfg.get("enabled", True)),
+            }
+        else:
+            bots = self._list_bots_data()
+            items = ws_store.list_items(limit=30)
+            welcome_status = self.build_status()
         await self._send(ws, {
             "ev": "welcome",
             "d": {
-                "status": self.build_status(),
+                "role": role,
+                "owner_user_id": owner_uid if role == "user" else "",
+                "status": welcome_status,
                 "qr": qr_snap,
-                "bots": self._list_bots_data(),
-                "items": ws_store.list_items(limit=30),
+                "bots": bots,
+                "items": items,
             },
         })
-        # Auto-generate fresh QR when user connects and no bot is live & QR is idle.
-        if not login_data.has_alive_listeners() and not qr_manager.is_running():
-            if qr_snap.get("status") in ("idle", "cancelled", "error"):
-                qr_manager.start()
+
+    async def _exec(self, fn, *args):
+        loop = asyncio.get_running_loop()
+        ctx = contextvars.copy_context()
+        return await loop.run_in_executor(None, ctx.run, fn, *args)
 
     async def _dispatch_raw(self, ws: web.WebSocketResponse, raw: str) -> None:
         self._last_inbound_ts = time.time()
@@ -775,14 +994,34 @@ class WSGateway:
             await self._send(ws, {"id": req_id, "ok": False, "e": "unauthorized"})
             return
 
+        meta_role = str(meta.get("role") or "admin")
+        meta_owner = str(meta.get("owner_user_id") or "").strip()
+        d_owner = str(data.get("owner_user_id") or "").strip()
+        if meta_role == "user":
+            if not meta_owner:
+                await self._send(ws, {"id": req_id, "ok": False, "e": "missing_owner_user_id"})
+                return
+            if d_owner and d_owner != meta_owner:
+                await self._send(ws, {"id": req_id, "ok": False, "e": "forbidden_owner_mismatch"})
+                return
+            eff_role, eff_owner = "user", meta_owner
+        else:
+            if d_owner:
+                eff_role, eff_owner = "user", d_owner
+            else:
+                eff_role, eff_owner = "admin", ""
+
+        ctx_tok = ws_handlers.set_owner_context(eff_role, eff_owner)
         try:
             res = await self._handle_op(op, data, meta, ws)
             await self._send(ws, {"id": req_id, "ok": True, "d": res})
         except Exception as e:
             await self._send(ws, {"id": req_id, "ok": False, "e": str(e)[:240]})
+        finally:
+            ws_handlers.reset_owner_context(ctx_tok)
 
     async def _handle_op(self, op: str, d: dict, meta: dict, ws: web.WebSocketResponse) -> Any:
-        loop = asyncio.get_running_loop()
+        eff_role, eff_owner = ws_handlers.get_effective_owner_id()
 
         if op == "ping":
             return {"t": int(time.time() * 1000)}
@@ -792,14 +1031,23 @@ class WSGateway:
             sess = ws_auth.verify_session_token(tok)
             if sess is not None:
                 meta["authed"] = True
-                meta["email"] = str(sess.get("u") or ws_auth.get_admin_email())
+                meta["role"] = str(sess.get("r") or "admin")
+                meta["owner_user_id"] = str(sess.get("oid") or "").strip()
+                meta["email"] = str(sess.get("u") or ("web_user" if meta["role"] == "user" else ws_auth.get_admin_email()))
                 asyncio.ensure_future(self._send_welcome(ws))
-                return {"authed": True, "email": meta["email"]}
+                return {
+                    "authed": True,
+                    "email": meta["email"],
+                    "role": meta["role"],
+                    "owner_user_id": meta["owner_user_id"] if meta["role"] == "user" else "",
+                }
             if self._ws_token and tok and ws_auth.hmac.compare_digest(tok.encode("utf-8"), self._ws_token.encode("utf-8")):
                 meta["authed"] = True
+                meta["role"] = "admin"
+                meta["owner_user_id"] = ""
                 meta["email"] = ws_auth.get_admin_email()
                 asyncio.ensure_future(self._send_welcome(ws))
-                return {"authed": True, "email": meta["email"]}
+                return {"authed": True, "email": meta["email"], "role": "admin", "owner_user_id": ""}
             raise ValueError("invalid_token")
 
         if op == "auth.login":
@@ -813,11 +1061,16 @@ class WSGateway:
                 raise ValueError("invalid_credentials")
             ws_auth.clear_login_fails(ip)
             admin_email = ws_auth.get_admin_email()
-            tok = ws_auth.create_session_token(admin_email)
+            tok = ws_auth.create_session_token(admin_email, role="admin")
             meta["authed"] = True
+            meta["role"] = "admin"
+            meta["owner_user_id"] = ""
             meta["email"] = admin_email
             asyncio.ensure_future(self._send_welcome(ws))
-            return {"authed": True, "email": admin_email, "token": tok, "expires_in": ws_auth.SESSION_TTL_SECONDS}
+            return {"authed": True, "email": admin_email, "role": "admin", "token": tok, "expires_in": ws_auth.SESSION_TTL_SECONDS}
+
+        if op in _ADMIN_ONLY_OPS and eff_role == "user":
+            raise PermissionError(f"admin_only:{op}")
 
         if op == "api.docs":
             base_url = str(meta.get("req_base_url") or self._detected_url or f"http://127.0.0.1:{self._port}")
@@ -881,6 +1134,14 @@ class WSGateway:
             return {"subs": sorted(meta["subs"])}
 
         if op in ("status", "system.status"):
+            if eff_owner:
+                user_bots = self._list_bots_data(owner_id=eff_owner)
+                return {
+                    "uptime": int(time.time() - self._started_at),
+                    "bots": {"total": len(user_bots), "live": sum(1 for b in user_bots if b.get("_live"))},
+                    "qr_status": "idle",
+                    "api_enabled": bool(self._api_cfg.get("enabled", True)),
+                }
             return self.build_status()
 
         if op == "qr.start":
@@ -889,80 +1150,97 @@ class WSGateway:
             return qr_manager.start(
                 max_attempts=int(max_att) if max_att else None,
                 force=bool(d.get("force", False)),
+                owner_user_id=eff_owner,
+                session_id=str(d.get("session_id") or "").strip(),
+                prefix=str(d.get("prefix") or ",").strip()[:5],
+                allow_claim_unowned=(eff_role == "admin" and not eff_owner),
             )
 
         if op == "qr.status":
             from app.login.qr import qr_manager
-            return qr_manager.snapshot(include_img=bool(d.get("include_img", True)))
+            snap = qr_manager.snapshot(include_img=bool(d.get("include_img", True)))
+            snap_owner = str(snap.get("owner_user_id") or "").strip()
+            if eff_owner and snap_owner and snap_owner != eff_owner:
+                return {"status": "busy", "msg": "Server đang xử lý phiên QR của người dùng khác.", "img": None, "owner_user_id": ""}
+            return snap
 
         if op == "qr.cancel":
             from app.login.qr import qr_manager
+            snap = qr_manager.snapshot(include_img=False)
+            snap_owner = str(snap.get("owner_user_id") or "").strip()
+            if eff_owner and snap_owner and snap_owner != eff_owner:
+                raise PermissionError("forbidden_qr_owner")
             return qr_manager.cancel()
 
         if op == "bot.list":
-            bots = self._list_bots_data()
+            bots = self._list_bots_data(owner_id=eff_owner)
             return {"bots": bots, "count": len(bots)}
 
         if op == "bot.dashboard":
-            return await loop.run_in_executor(None, ws_handlers.handle_bot_dashboard, self, d)
+            return await self._exec(ws_handlers.handle_bot_dashboard, self, d)
 
         if op == "bot.restart":
             from app.login import data as login_data
-            aid = str(d.get("author_id") or "").strip() or None
-            await loop.run_in_executor(None, login_data.stop_bot_by_id, aid)
+            if eff_owner:
+                _, aid = ws_handlers._resolve_bot_entry_and_uid(self, d)
+            else:
+                aid = str(d.get("author_id") or "").strip() or None
+            await self._exec(login_data.stop_bot_by_id, aid)
             cfg = self._load_login()
             targets = [
                 b for b in cfg.get("data", [])
                 if isinstance(b, dict)
                 and (not aid or str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)
+                and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
                 and isinstance(b.get("session_cookies"), dict)
                 and b["session_cookies"].get("zpw_sek")
             ]
             results = []
             for b in targets:
                 b["status"] = True
-                ok, msg = await loop.run_in_executor(None, login_data.start_bot_item, b)
+                ok, msg = await self._exec(login_data.start_bot_item, b)
                 results.append({"author_id": b.get("author_id"), "ok": ok, "msg": msg})
             self._save_login(cfg)
             self.publish("status", self.build_status(), force=True)
             return {"restarted": len(results), "results": results}
 
         if op == "bot.manual_login":
-            res = await loop.run_in_executor(None, ws_handlers.handle_bot_manual_login, self, d)
-            ws_store.record(direction="ws", kind="manual_login", text=str(res.get("msg") or ""))
+            res = await self._exec(ws_handlers.handle_bot_manual_login, self, d)
+            ws_store.record(direction="ws", kind="manual_login", bot_uid=str(res.get("author_id") or ""), text=str(res.get("msg") or ""))
             self.publish("status", self.build_status(), force=True)
             return res
 
         if op == "group.list":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_list, self, d)
+            return await self._exec(ws_handlers.handle_group_list, self, d)
 
         if op == "group.members.list":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_members_list, self, d)
+            return await self._exec(ws_handlers.handle_group_members_list, self, d)
 
         if op == "group.messages.list":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_messages_list, self, d)
+            return await self._exec(ws_handlers.handle_group_messages_list, self, d)
 
         if op == "group.commands.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_commands_get, self, d)
+            return await self._exec(ws_handlers.handle_group_commands_get, self, d)
 
         if op == "group.commands.toggle":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_commands_toggle, self, d)
-            ws_store.record(direction="ws", kind="group.cmd", thread_id=str(d.get("groupId") or ""), text=f"off={res.get('offCount')}")
+            res = await self._exec(ws_handlers.handle_group_commands_toggle, self, d)
+            ws_store.record(direction="ws", kind="group.cmd", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ""), text=f"off={res.get('offCount')}")
             return res
 
         if op == "group.rules.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_rules_get, self, d)
+            return await self._exec(ws_handlers.handle_group_rules_get, self, d)
 
         if op == "group.rules.set":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_rules_set, self, d)
-            ws_store.record(direction="ws", kind="group.rules", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"n={res.get('updated_count', 1)}")
+            res = await self._exec(ws_handlers.handle_group_rules_set, self, d)
+            ws_store.record(direction="ws", kind="group.rules", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"n={res.get('updated_count', 1)}")
             return res
 
         if op == "group.anti.toggle_all":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_anti_toggle_all, self, d)
+            res = await self._exec(ws_handlers.handle_group_anti_toggle_all, self, d)
             item = ws_store.record(
                 direction="ws",
                 kind="anti.toggle_all",
+                bot_uid=str(d.get("author_id") or ""),
                 thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")),
                 text=f"enabled={bool(d.get('enabled'))}",
             )
@@ -970,10 +1248,11 @@ class WSGateway:
             return res
 
         if op == "group.events.toggle_all":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_events_toggle_all, self, d)
+            res = await self._exec(ws_handlers.handle_group_events_toggle_all, self, d)
             item = ws_store.record(
                 direction="ws",
                 kind="events.toggle_all",
+                bot_uid=str(d.get("author_id") or ""),
                 thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")),
                 text=f"enabled={bool(d.get('enabled'))}",
             )
@@ -981,135 +1260,140 @@ class WSGateway:
             return res
 
         if op == "group.badwords.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_badwords_update, self, d)
+            res = await self._exec(ws_handlers.handle_group_badwords_update, self, d)
             item = ws_store.record(
                 direction="ws",
                 kind="badwords.update",
+                bot_uid=str(d.get("author_id") or ""),
                 thread_id=str(d.get("groupId") or ""),
             )
             self.publish("event", item)
             return res
 
         if op == "group.settings.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_settings_update, self, d)
-            item = ws_store.record(direction="ws", kind="group.settings", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")))
+            res = await self._exec(ws_handlers.handle_group_settings_update, self, d)
+            item = ws_store.record(direction="ws", kind="group.settings", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")))
             self.publish("event", item)
             return res
 
         if op == "group.anti.set":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_anti_set, self, d)
-            item = ws_store.record(direction="ws", kind="group.anti", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"{d.get('shield') or 'multi'}={d.get('enabled', '')}")
+            res = await self._exec(ws_handlers.handle_group_anti_set, self, d)
+            item = ws_store.record(direction="ws", kind="group.anti", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"{d.get('shield') or 'multi'}={d.get('enabled', '')}")
             self.publish("event", item)
             return res
 
         if op == "group.events.set":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_events_set, self, d)
-            item = ws_store.record(direction="ws", kind="group.events", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"{d.get('event') or 'multi'}={d.get('enabled', '')}")
+            res = await self._exec(ws_handlers.handle_group_events_set, self, d)
+            item = ws_store.record(direction="ws", kind="group.events", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"{d.get('event') or 'multi'}={d.get('enabled', '')}")
             self.publish("event", item)
             return res
 
         if op == "group.batch.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_batch_update, self, d)
-            item = ws_store.record(direction="ws", kind="group.batch", text=f"n={res.get('updated_count')}")
+            res = await self._exec(ws_handlers.handle_group_batch_update, self, d)
+            item = ws_store.record(direction="ws", kind="group.batch", bot_uid=str(d.get("author_id") or ""), text=f"n={res.get('updated_count')}")
             self.publish("event", item)
             return res
 
         if op == "group.settings.copy":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_settings_copy, self, d)
-            item = ws_store.record(direction="ws", kind="group.copy", text=f"from={d.get('fromGroupId')} n={res.get('updated_count')}")
+            res = await self._exec(ws_handlers.handle_group_settings_copy, self, d)
+            item = ws_store.record(direction="ws", kind="group.copy", bot_uid=str(d.get("author_id") or ""), text=f"from={d.get('fromGroupId')} n={res.get('updated_count')}")
             self.publish("event", item)
             return res
 
         if op == "account.settings.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_account_settings_get, self, d)
+            return await self._exec(ws_handlers.handle_account_settings_get, self, d)
 
         if op == "account.settings.copy":
-            res = await loop.run_in_executor(None, ws_handlers.handle_account_settings_copy, self, d)
-            item = ws_store.record(direction="ws", kind="acct.copy", text=f"{res.get('from_author_id')}->{res.get('to_author_id')}")
+            res = await self._exec(ws_handlers.handle_account_settings_copy, self, d)
+            item = ws_store.record(direction="ws", kind="acct.copy", bot_uid=str(res.get("to_author_id") or d.get("author_id") or ""), text=f"{res.get('from_author_id')}->{res.get('to_author_id')}")
             self.publish("event", item)
             return res
 
         if op == "global.settings.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_global_settings_update, self, d)
-            ws_store.record(direction="ws", kind="global.settings")
+            res = await self._exec(ws_handlers.handle_global_settings_update, self, d)
+            ws_store.record(direction="ws", kind="global.settings", bot_uid=str(d.get("author_id") or ""))
             return res
 
         if op == "user.role.action":
-            res = await loop.run_in_executor(None, ws_handlers.handle_user_role_action, self, d)
+            res = await self._exec(ws_handlers.handle_user_role_action, self, d)
             item = ws_store.record(
                 direction="ws",
                 kind=f"role.{d.get('action','')}"[:24],
+                bot_uid=str(d.get("author_id") or ""),
                 user_id=str(d.get("uid") or d.get("targetUid") or ""),
             )
             self.publish("event", item)
             return res
 
         if op == "user.search":
-            return await loop.run_in_executor(None, ws_handlers.handle_user_search, self, d)
+            return await self._exec(ws_handlers.handle_user_search, self, d)
 
         if op == "user.friends.sync":
-            res = await loop.run_in_executor(None, ws_handlers.handle_user_friends_sync, self, d)
-            ws_store.record(direction="ws", kind="friends.sync", text=f"n={res.get('friends_count')}")
+            res = await self._exec(ws_handlers.handle_user_friends_sync, self, d)
+            ws_store.record(direction="ws", kind="friends.sync", bot_uid=str(d.get("author_id") or ""), text=f"n={res.get('friends_count')}")
             return res
 
         if op == "checkin.config.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_checkin_config_get, self, d)
+            return await self._exec(ws_handlers.handle_checkin_config_get, self, d)
 
         if op == "checkin.config.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_checkin_config_update, self, d)
+            res = await self._exec(ws_handlers.handle_checkin_config_update, self, d)
             ws_store.record(direction="ws", kind="checkin.cfg", text=f"en={res.get('enabled')} tok={res.get('has_token')}")
             return res
 
         if op == "checkin.test":
-            return await loop.run_in_executor(None, ws_handlers.handle_checkin_test, self, d)
+            return await self._exec(ws_handlers.handle_checkin_test, self, d)
 
         if op == "checkin.users.list":
-            return await loop.run_in_executor(None, ws_handlers.handle_checkin_users_list, self, d)
+            return await self._exec(ws_handlers.handle_checkin_users_list, self, d)
 
         if op == "checkin.users.manage":
-            res = await loop.run_in_executor(None, ws_handlers.handle_checkin_users_manage, self, d)
+            res = await self._exec(ws_handlers.handle_checkin_users_manage, self, d)
             ws_store.record(direction="ws", kind=f"dd.{d.get('action','')}"[:24], user_id=str(d.get("zalo_uid") or ""))
             return res
 
         if op == "adv.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_adv_get, self, d)
+            return await self._exec(ws_handlers.handle_adv_get, self, d)
 
         if op == "adv.groups.list":
-            return await loop.run_in_executor(None, ws_handlers.handle_adv_groups_list, self, d)
+            return await self._exec(ws_handlers.handle_adv_groups_list, self, d)
 
         if op == "adv.groups.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_adv_groups_update, self, d)
+            res = await self._exec(ws_handlers.handle_adv_groups_update, self, d)
             item = ws_store.record(
                 direction="ws",
                 kind="adv.groups",
+                bot_uid=str(d.get("author_id") or ""),
                 text=f"mode={res.get('mode')} ok={res.get('allowedCount')}/{res.get('total')}",
             )
             self.publish("event", item)
             return res
 
         if op == "adv.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_adv_update, self, d)
+            res = await self._exec(ws_handlers.handle_adv_update, self, d)
             item = ws_store.record(
                 direction="ws",
                 kind="adv.update",
+                bot_uid=str(d.get("author_id") or ""),
                 text=f"on={res.get('adv',{}).get('on')} every={res.get('adv',{}).get('interval_min')}m",
             )
             self.publish("event", item)
             return res
 
         if op == "adv.broadcast":
-            res = await loop.run_in_executor(None, ws_handlers.handle_adv_broadcast, self, d)
-            ws_store.record(direction="ws", kind="adv.broadcast")
+            res = await self._exec(ws_handlers.handle_adv_broadcast, self, d)
+            ws_store.record(direction="ws", kind="adv.broadcast", bot_uid=str(d.get("author_id") or ""))
             return res
 
         if op == "bg.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_bg_get, self, d)
+            return await self._exec(ws_handlers.handle_bg_get, self, d)
 
         if op == "bg.set":
-            res = await loop.run_in_executor(None, ws_handlers.handle_bg_set, self, d)
+            res = await self._exec(ws_handlers.handle_bg_set, self, d)
             item = ws_store.record(
                 direction="ws",
                 kind="bg.set",
+                bot_uid=str(d.get("author_id") or ""),
                 text=f"{res.get('width')}x{res.get('height')} {res.get('bytes')}B",
             )
             self.publish("event", item)
@@ -1117,36 +1401,40 @@ class WSGateway:
             return res
 
         if op == "bg.reset":
-            res = await loop.run_in_executor(None, ws_handlers.handle_bg_reset, self, d)
-            item = ws_store.record(direction="ws", kind="bg.reset")
+            res = await self._exec(ws_handlers.handle_bg_reset, self, d)
+            item = ws_store.record(direction="ws", kind="bg.reset", bot_uid=str(d.get("author_id") or ""))
             self.publish("event", item)
             self.publish("status", self.build_status(), force=True)
             return res
 
         if op == "group.sync":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_sync, self, d)
-            ws_store.record(direction="ws", kind="group.sync", text=f"g={res.get('synced_count')} m={res.get('synced_members')}")
+            res = await self._exec(ws_handlers.handle_group_sync, self, d)
+            ws_store.record(direction="ws", kind="group.sync", bot_uid=str(d.get("author_id") or ""), text=f"g={res.get('synced_count')} m={res.get('synced_members')}")
             return res
 
         if op == "group.members.sync":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_members_sync, self, d)
-            ws_store.record(direction="ws", kind="members.sync", thread_id=str(d.get("groupId") or ""), text=f"m={res.get('synced_members')}")
+            res = await self._exec(ws_handlers.handle_group_members_sync, self, d)
+            ws_store.record(direction="ws", kind="members.sync", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ""), text=f"m={res.get('synced_members')}")
             return res
 
         if op == "stats.reset":
-            res = await loop.run_in_executor(None, ws_handlers.handle_stats_reset, self, d)
-            ws_store.record(direction="ws", kind="stats.reset")
+            res = await self._exec(ws_handlers.handle_stats_reset, self, d)
+            ws_store.record(direction="ws", kind="stats.reset", bot_uid=str(d.get("author_id") or ""))
             return res
 
         if op == "bot.start":
             from app.login import data as login_data
-            aid = str(d.get("author_id") or "").strip()
+            if eff_owner:
+                _, aid = ws_handlers._resolve_bot_entry_and_uid(self, d)
+            else:
+                aid = str(d.get("author_id") or "").strip()
             cfg = self._load_login()
             items = cfg.get("data", [])
             targets = [
                 b for b in items
                 if isinstance(b, dict)
                 and (not aid or str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)
+                and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
                 and isinstance(b.get("session_cookies"), dict)
                 and b["session_cookies"].get("zpw_sek")
             ]
@@ -1155,7 +1443,7 @@ class WSGateway:
             results = []
             for b in targets:
                 b["status"] = True
-                ok, msg = await loop.run_in_executor(None, login_data.start_bot_item, b)
+                ok, msg = await self._exec(login_data.start_bot_item, b)
                 results.append({"author_id": b.get("author_id"), "ok": ok, "msg": msg})
             self._save_login(cfg)
             self.publish("status", self.build_status())
@@ -1163,21 +1451,33 @@ class WSGateway:
 
         if op == "bot.stop":
             from app.login import data as login_data
-            aid = str(d.get("author_id") or "").strip() or None
-            stopped = await loop.run_in_executor(None, login_data.stop_bot_by_id, aid)
+            if eff_owner:
+                _, aid = ws_handlers._resolve_bot_entry_and_uid(self, d)
+            else:
+                aid = str(d.get("author_id") or "").strip() or None
+            stopped = await self._exec(login_data.stop_bot_by_id, aid)
             cfg = self._load_login()
             for b in cfg.get("data", []):
                 if isinstance(b, dict) and (aid is None or str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid):
-                    b["status"] = False
+                    if not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner:
+                        b["status"] = False
             self._save_login(cfg)
             self.publish("status", self.build_status())
             return {"stopped": stopped}
 
         if op == "bot.update":
             from app.login import data as login_data
-            aid = str(d.get("author_id") or "").strip()
+            if eff_owner:
+                _, aid = ws_handlers._resolve_bot_entry_and_uid(self, d)
+            else:
+                aid = str(d.get("author_id") or "").strip()
             cfg = self._load_login()
-            bot = next((b for b in cfg.get("data", []) if isinstance(b, dict) and (str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)), None)
+            bot = next((
+                b for b in cfg.get("data", [])
+                if isinstance(b, dict)
+                and (str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)
+                and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
+            ), None)
             if not bot:
                 raise ValueError("Bot not found")
             if "username" in d:
@@ -1190,9 +1490,9 @@ class WSGateway:
                 client = login_data.get_client_by_id("main" if bot.get("is_main_bot") else aid)
                 if client is not None and hasattr(client, "set_prefix_live"):
                     client.set_prefix_live(new_p)
-            if "is_main_bot" in d:
+            if "is_main_bot" in d and meta.get("role") != "user":
                 bot["is_main_bot"] = bool(d["is_main_bot"])
-            if "het_han" in d:
+            if "het_han" in d and meta.get("role") != "user":
                 bot["het_han"] = d["het_han"] or None
             if "status" in d:
                 bot["status"] = bool(d["status"])
@@ -1202,13 +1502,23 @@ class WSGateway:
 
         if op == "bot.delete":
             from app.login import data as login_data
-            aid = str(d.get("author_id") or "").strip()
+            if eff_owner:
+                _, aid = ws_handlers._resolve_bot_entry_and_uid(self, d)
+            else:
+                aid = str(d.get("author_id") or "").strip()
             if not aid:
                 raise ValueError("Missing author_id")
-            await loop.run_in_executor(None, login_data.stop_bot_by_id, aid)
+            await self._exec(login_data.stop_bot_by_id, aid)
             cfg = self._load_login()
             before = len(cfg.get("data", []))
-            cfg["data"] = [b for b in cfg.get("data", []) if str(b.get("author_id") or "") != aid and str(b.get("imei") or "") != aid]
+            cfg["data"] = [
+                b for b in cfg.get("data", [])
+                if not (
+                    isinstance(b, dict)
+                    and (str(b.get("author_id") or "") == aid or str(b.get("imei") or "") == aid)
+                    and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
+                )
+            ]
             if len(cfg["data"]) == before:
                 raise ValueError("Bot not found")
             self._save_login(cfg)
@@ -1218,26 +1528,33 @@ class WSGateway:
         if op == "bot.logout":
             from app.login import data as login_data
             from app.login.qr import qr_manager
-            aid = str(d.get("author_id") or "").strip() or None
-            await loop.run_in_executor(None, login_data.stop_bot_by_id, aid)
+            if eff_owner:
+                _, aid = ws_handlers._resolve_bot_entry_and_uid(self, d)
+            else:
+                aid = str(d.get("author_id") or "").strip() or None
+            await self._exec(login_data.stop_bot_by_id, aid)
             if aid:
                 cfg = self._load_login()
-                cfg["data"] = [b for b in cfg.get("data", []) if str(b.get("author_id") or "") != aid]
+                cfg["data"] = [
+                    b for b in cfg.get("data", [])
+                    if not (
+                        isinstance(b, dict)
+                        and str(b.get("author_id") or "") == aid
+                        and (not eff_owner or str(b.get("owner_user_id") or "").strip() == eff_owner)
+                    )
+                ]
                 self._save_login(cfg)
-            else:
+            elif not eff_owner:
                 self._save_login({"data": []})
-            ws_store.record(direction="ws", kind="logout", user_id=aid or "all")
+            ws_store.record(direction="ws", kind="logout", bot_uid=str(aid or ""), user_id=aid or "all")
             self.publish("status", self.build_status())
             if d.get("start_qr"):
-                qr_manager.start()
+                qr_manager.start(owner_user_id=eff_owner, allow_claim_unowned=(eff_role == "admin" and not eff_owner))
             return {"logged_out": True}
 
         if op == "bot.commands":
             from src.services.utils.jsonio import read_settings
-            uid = str(d.get("author_id") or "").strip()
-            if not uid:
-                c = self._resolve_client()
-                uid = str(getattr(c, "uid", "") or "")
+            _, uid = ws_handlers._resolve_bot_entry_and_uid(self, d)
             if not uid:
                 return {"commands": [], "count": 0}
             settings = read_settings(uid)
@@ -1268,100 +1585,100 @@ class WSGateway:
             return {"commands": cmds, "count": len(cmds)}
 
         if op == "bot.commands.bulk":
-            res = await loop.run_in_executor(None, ws_handlers.handle_bot_commands_bulk, self, d)
-            ws_store.record(direction="ws", kind="cmd.bulk", text=f"n={res.get('updated')} st={res.get('status')}")
+            res = await self._exec(ws_handlers.handle_bot_commands_bulk, self, d)
+            ws_store.record(direction="ws", kind="cmd.bulk", bot_uid=str(d.get("author_id") or ""), text=f"n={res.get('updated')} st={res.get('status')}")
             return res
 
         if op == "bot.command.maintenance":
-            res = await loop.run_in_executor(None, ws_handlers.handle_bot_command_maintenance, self, d)
-            ws_store.record(direction="ws", kind="cmd.maint", text=f"en={res.get('enabled')} n={len(res.get('updated', []))}")
+            res = await self._exec(ws_handlers.handle_bot_command_maintenance, self, d)
+            ws_store.record(direction="ws", kind="cmd.maint", bot_uid=str(d.get("author_id") or ""), text=f"en={res.get('enabled')} n={len(res.get('updated', []))}")
             return res
 
         if op == "bot.command.permission":
-            res = await loop.run_in_executor(None, ws_handlers.handle_bot_command_permission, self, d)
-            ws_store.record(direction="ws", kind="cmd.perm", text=f"{res.get('name')}={res.get('permission')}")
+            res = await self._exec(ws_handlers.handle_bot_command_permission, self, d)
+            ws_store.record(direction="ws", kind="cmd.perm", bot_uid=str(d.get("author_id") or ""), text=f"{res.get('name')}={res.get('permission')}")
             return res
 
         if op == "features.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_features_get, self, d)
+            return await self._exec(ws_handlers.handle_features_get, self, d)
 
         if op == "features.toggle":
-            res = await loop.run_in_executor(None, ws_handlers.handle_features_toggle, self, d)
-            item = ws_store.record(direction="ws", kind="feature.toggle", text=f"{d.get('feature')}={d.get('enabled', d.get('value'))}")
+            res = await self._exec(ws_handlers.handle_features_toggle, self, d)
+            item = ws_store.record(direction="ws", kind="feature.toggle", bot_uid=str(d.get("author_id") or ""), text=f"{d.get('feature')}={d.get('enabled', d.get('value'))}")
             self.publish("event", item)
             return res
 
         if op == "bot.style.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_bot_style_get, self, d)
+            return await self._exec(ws_handlers.handle_bot_style_get, self, d)
 
         if op == "bot.style.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_bot_style_update, self, d)
-            ws_store.record(direction="ws", kind="style.update")
+            res = await self._exec(ws_handlers.handle_bot_style_update, self, d)
+            ws_store.record(direction="ws", kind="style.update", bot_uid=str(d.get("author_id") or ""))
             return res
 
         if op == "group.bot.toggle":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_bot_toggle, self, d)
-            item = ws_store.record(direction="ws", kind="group.bot", thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"en={res.get('enabled')}")
+            res = await self._exec(ws_handlers.handle_group_bot_toggle, self, d)
+            item = ws_store.record(direction="ws", kind="group.bot", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ("all" if d.get("scopeAll") else "")), text=f"en={res.get('enabled')}")
             self.publish("event", item)
             return res
 
         if op == "group.dlauto.toggle":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_dlauto_toggle, self, d)
-            ws_store.record(direction="ws", kind="group.dlauto", thread_id=str(d.get("groupId") or ""), text=f"en={res.get('enabled')}")
+            res = await self._exec(ws_handlers.handle_group_dlauto_toggle, self, d)
+            ws_store.record(direction="ws", kind="group.dlauto", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ""), text=f"en={res.get('enabled')}")
             return res
 
         if op == "group.mute.list":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_mute_list, self, d)
+            return await self._exec(ws_handlers.handle_group_mute_list, self, d)
 
         if op == "group.mute.set":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_mute_set, self, d)
-            item = ws_store.record(direction="ws", kind=f"mute.{d.get('action','')}"[:24], thread_id=str(d.get("groupId") or ""), user_id=str(d.get("uid") or ""))
+            res = await self._exec(ws_handlers.handle_group_mute_set, self, d)
+            item = ws_store.record(direction="ws", kind=f"mute.{d.get('action','')}"[:24], bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ""), user_id=str(d.get("uid") or ""))
             self.publish("event", item)
             return res
 
         if op == "group.acl.list":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_acl_list, self, d)
+            return await self._exec(ws_handlers.handle_group_acl_list, self, d)
 
         if op == "group.acl.set":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_acl_set, self, d)
-            ws_store.record(direction="ws", kind=f"acl.{d.get('action','')}"[:24], user_id=str(d.get("uid") or ""))
+            res = await self._exec(ws_handlers.handle_group_acl_set, self, d)
+            ws_store.record(direction="ws", kind=f"acl.{d.get('action','')}"[:24], bot_uid=str(d.get("author_id") or ""), user_id=str(d.get("uid") or ""))
             return res
 
         if op == "anti.threshold.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_anti_threshold_get, self, d)
+            return await self._exec(ws_handlers.handle_anti_threshold_get, self, d)
 
         if op == "anti.threshold.set":
-            res = await loop.run_in_executor(None, ws_handlers.handle_anti_threshold_set, self, d)
-            ws_store.record(direction="ws", kind="anti.threshold", text=f"{d.get('module') or 'default'}={d.get('threshold')}")
+            res = await self._exec(ws_handlers.handle_anti_threshold_set, self, d)
+            ws_store.record(direction="ws", kind="anti.threshold", bot_uid=str(d.get("author_id") or ""), text=f"{d.get('module') or 'default'}={d.get('threshold')}")
             return res
 
         if op == "group.violations.list":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_violations_list, self, d)
+            return await self._exec(ws_handlers.handle_group_violations_list, self, d)
 
         if op == "group.violations.clear":
-            res = await loop.run_in_executor(None, ws_handlers.handle_group_violations_clear, self, d)
-            ws_store.record(direction="ws", kind="violations.clear", thread_id=str(d.get("groupId") or ("all" if d.get("all") else "")))
+            res = await self._exec(ws_handlers.handle_group_violations_clear, self, d)
+            ws_store.record(direction="ws", kind="violations.clear", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("groupId") or ("all" if d.get("all") else "")))
             return res
 
         if op == "group.chat.top":
-            return await loop.run_in_executor(None, ws_handlers.handle_group_chat_top, self, d)
+            return await self._exec(ws_handlers.handle_group_chat_top, self, d)
 
         if op == "system.health":
-            return await loop.run_in_executor(None, ws_handlers.handle_system_health, self, d)
+            return await self._exec(ws_handlers.handle_system_health, self, d)
 
         if op == "system.cache.clear":
-            res = await loop.run_in_executor(None, ws_handlers.handle_system_cache_clear, self, d)
+            res = await self._exec(ws_handlers.handle_system_cache_clear, self, d)
             self.publish("status", self.build_status(), force=True)
             return res
 
         if op == "system.turso.sync":
-            res = await loop.run_in_executor(None, ws_handlers.handle_system_turso_sync, self, d)
+            res = await self._exec(ws_handlers.handle_system_turso_sync, self, d)
             self.publish("status", self.build_status(), force=True)
             return res
 
         if op == "bot.command.toggle":
             from src.services.utils.jsonio import update_settings
-            uid = str(d.get("author_id") or "").strip()
+            _, uid = ws_handlers._resolve_bot_entry_and_uid(self, d)
             cmd_name = str(d.get("name") or "").strip()
             status = bool(d.get("status", True))
             if not uid or not cmd_name:
@@ -1438,29 +1755,31 @@ class WSGateway:
             return {"imported": len(valid), "started": started}
 
         if op in ("zalo.react", "zalo.icon"):
-            res = await loop.run_in_executor(None, ws_handlers.handle_zalo_react, self, d)
-            item = ws_store.record(direction="out", kind="react", thread_id=str(d.get("threadId") or ""), text=str(d.get("icon") or "/-heart"))
+            res = await self._exec(ws_handlers.handle_zalo_react, self, d)
+            item = ws_store.record(direction="out", kind="react", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("threadId") or ""), text=str(d.get("icon") or "/-heart"))
             self.publish("out", item)
             return res
 
         if op == "zalo.sticker":
-            res = await loop.run_in_executor(None, ws_handlers.handle_zalo_sticker, self, d)
-            item = ws_store.record(direction="out", kind="sticker", thread_id=str(d.get("threadId") or ""), text=str(d.get("stickerId") or ""))
+            res = await self._exec(ws_handlers.handle_zalo_sticker, self, d)
+            item = ws_store.record(direction="out", kind="sticker", bot_uid=str(d.get("author_id") or ""), thread_id=str(d.get("threadId") or ""), text=str(d.get("stickerId") or ""))
             self.publish("out", item)
             return res
 
         if op == "icon.settings.get":
-            return await loop.run_in_executor(None, ws_handlers.handle_icon_settings_get, self, d)
+            return await self._exec(ws_handlers.handle_icon_settings_get, self, d)
 
         if op == "icon.settings.update":
-            res = await loop.run_in_executor(None, ws_handlers.handle_icon_settings_update, self, d)
-            ws_store.record(direction="ws", kind="icon.settings", text=f"auto={res.get('cmdAutoReact')}")
+            res = await self._exec(ws_handlers.handle_icon_settings_update, self, d)
+            ws_store.record(direction="ws", kind="icon.settings", bot_uid=str(d.get("author_id") or ""), text=f"auto={res.get('cmdAutoReact')}")
             return res
 
         if op == "zalo.send":
             from api.util.Enum import ThreadType
             from api.util.msg import Message
             req_bot = str(d.get("bot_id") or d.get("author_id") or "").strip()
+            if eff_owner:
+                _, req_bot = ws_handlers._resolve_bot_entry_and_uid(self, {**d, "author_id": req_bot})
             client = ws_handlers._resolve_client_for_uid(self, req_bot) if req_bot else self._resolve_client(None)
             if client is None:
                 raise ValueError("Tài khoản bot này chưa hoạt động")
@@ -1470,19 +1789,23 @@ class WSGateway:
             tt = ThreadType.USER if tt_raw == "USER" else ThreadType.GROUP
             if not tid or not text:
                 raise ValueError("Thiếu threadId hoặc text")
-            sent = await loop.run_in_executor(None, lambda: client.send(Message(text=text), tid, tt))
+            sent = await self._exec(lambda: client.send(Message(text=text), tid, tt))
             return {"sent": _to_jsonable(sent)}
 
         if op == "zalo.account":
             req_bot = str(d.get("bot_id") or d.get("author_id") or "").strip()
+            if eff_owner:
+                _, req_bot = ws_handlers._resolve_bot_entry_and_uid(self, {**d, "author_id": req_bot})
             client = ws_handlers._resolve_client_for_uid(self, req_bot) if req_bot else self._resolve_client(None)
             if client is None:
                 raise ValueError("Tài khoản bot này chưa hoạt động")
-            info = await loop.run_in_executor(None, client.fetchAccountInfo)
+            info = await self._exec(client.fetchAccountInfo)
             return _to_jsonable(info)
 
         if op == "zalo.call":
             req_bot = str(d.get("bot_id") or d.get("author_id") or "").strip()
+            if eff_owner:
+                _, req_bot = ws_handlers._resolve_bot_entry_and_uid(self, {**d, "author_id": req_bot})
             client = ws_handlers._resolve_client_for_uid(self, req_bot) if req_bot else self._resolve_client(None)
             if client is None:
                 raise ValueError("Tài khoản bot này chưa hoạt động")
@@ -1501,7 +1824,7 @@ class WSGateway:
                     return asyncio.run(res)
                 return res
 
-            result = await loop.run_in_executor(None, _invoke)
+            result = await self._exec(_invoke)
             item = ws_store.record(
                 direction="ws",
                 kind=f"api.{method_name}"[:24],
@@ -1512,14 +1835,34 @@ class WSGateway:
             return _to_jsonable(result)
 
         if op == "data.list":
+            lim = int(d.get("limit", 50))
+            if eff_owner:
+                owned = self._owned_uids_set(eff_owner)
+                raw_items = ws_store.list_items(
+                    limit=max(50, lim * 3),
+                    direction=d.get("dir") or None,
+                    kind=d.get("kind") or None,
+                )
+                items = [
+                    it for it in raw_items
+                    if isinstance(it, dict) and str(it.get("bot_uid") or "").strip() in owned
+                ][:lim]
+                return {"items": items, "stats": {"total": len(items)}}
             items = ws_store.list_items(
-                limit=int(d.get("limit", 50)),
+                limit=lim,
                 direction=d.get("dir") or None,
                 kind=d.get("kind") or None,
             )
             return {"items": items, "stats": ws_store.stats()}
 
         if op == "data.stats":
+            if eff_owner:
+                owned = self._owned_uids_set(eff_owner)
+                cnt = sum(
+                    1 for it in ws_store.list_items(limit=200)
+                    if isinstance(it, dict) and str(it.get("bot_uid") or "").strip() in owned
+                )
+                return {"total": cnt}
             return ws_store.stats()
 
         if op == "data.clear":
@@ -1529,8 +1872,22 @@ class WSGateway:
 
         if op == "logs.get":
             lim = max(1, min(150, int(d.get("limit", 80))))
+            req_uid = str(d.get("author_id") or "").strip()
+            if eff_owner:
+                owned = self._owned_uids_set(eff_owner)
+                if req_uid:
+                    _, uid = ws_handlers._resolve_bot_entry_and_uid(self, d)
+                    with self._lock:
+                        items = [x for x in self._logs if str(x.get("uid") or "") == uid][-lim:]
+                else:
+                    with self._lock:
+                        items = [x for x in self._logs if str(x.get("uid") or "") in owned][-lim:]
+                return {"logs": items}
             with self._lock:
-                items = list(self._logs)[-lim:]
+                if req_uid:
+                    items = [x for x in self._logs if str(x.get("uid") or "") in ("", req_uid)][-lim:]
+                else:
+                    items = list(self._logs)[-lim:]
             return {"logs": items}
 
         raise ValueError(f"Unknown op: {op}")
@@ -1604,6 +1961,14 @@ class WSGateway:
         app.router.add_route("OPTIONS", "/api/auth/logout", self._handle_options)
         app.router.add_route("GET", "/api/auth/me", self._handle_auth_me)
         app.router.add_route("OPTIONS", "/api/auth/me", self._handle_options)
+        app.router.add_route("POST", "/api/web-user/token", self._handle_web_user_token)
+        app.router.add_route("OPTIONS", "/api/web-user/token", self._handle_options)
+        app.router.add_route("POST", "/api/qr/start", self._handle_qr_start_http)
+        app.router.add_route("OPTIONS", "/api/qr/start", self._handle_options)
+        app.router.add_route("GET", "/api/qr/status", self._handle_qr_status_http)
+        app.router.add_route("OPTIONS", "/api/qr/status", self._handle_options)
+        app.router.add_route("POST", "/api/qr/cancel", self._handle_qr_cancel_http)
+        app.router.add_route("OPTIONS", "/api/qr/cancel", self._handle_options)
         app.router.add_route("POST", "/api/ws/connect", self._handle_ws_connect)
         app.router.add_route("OPTIONS", "/api/ws/connect", self._handle_options)
         app.router.add_route("POST", "/ws/connect", self._handle_ws_connect)

@@ -69,7 +69,12 @@ def _cleanup_qr_files():
             pass
 
 
-def _save_qr_account(result: dict) -> dict:
+def _save_qr_account(
+    result: dict,
+    owner_user_id: str = "",
+    custom_prefix: str = "",
+    allow_claim_unowned: bool = False,
+) -> dict:
     imei = result["imei"]
     uid = str(result["uid"]) if result.get("uid") else None
     display_name = result.get("name") or None
@@ -78,7 +83,8 @@ def _save_qr_account(result: dict) -> dict:
         session_cookies = cookies_all
     else:
         session_cookies = result["cookie"]
-    prefix = _resolve_default_prefix()
+    prefix = (str(custom_prefix or "").strip()[:5]) or _resolve_default_prefix()
+    clean_owner = str(owner_user_id or "").strip()
 
     data = load_json(logindb)
     if not isinstance(data, dict) or not isinstance(data.get("data"), list):
@@ -99,15 +105,24 @@ def _save_qr_account(result: dict) -> dict:
     )
     if existing_idx is not None:
         prev = data["data"][existing_idx]
+        prev_owner = str(prev.get("owner_user_id") or "").strip()
+        prev_active = bool(prev.get("status") is True)
+        if clean_owner and prev_owner and prev_owner != clean_owner and prev_active:
+            raise PermissionError("Tài khoản Zalo này đang thuộc về người dùng khác trên hệ thống!")
+        if clean_owner and not prev_owner and prev_active and not allow_claim_unowned:
+            raise PermissionError("Tài khoản Zalo này đang hoạt động dưới quyền Admin trên Server!")
         keep_main = bool(prev.get("is_main_bot")) or (not has_active_main)
-        keep_prefix = prev.get("prefix") or prefix
+        keep_prefix = (str(custom_prefix or "").strip()[:5]) or prev.get("prefix") or prefix
+        final_owner = clean_owner or prev_owner
     else:
         keep_main = not has_active_main
         keep_prefix = prefix
+        final_owner = clean_owner
 
     entry = {
         "username": display_name,
         "author_id": uid,
+        "owner_user_id": final_owner,
         "imei": imei,
         "prefix": keep_prefix,
         "session_cookies": session_cookies,
@@ -152,6 +167,8 @@ class QRLoginManager:
             "max_attempts": 5,
             "updated_at": int(time.time()),
             "account": None,
+            "owner_user_id": "",
+            "session_id": "",
         }
 
     def set_callbacks(self, on_state=None, on_login=None) -> None:
@@ -189,12 +206,25 @@ class QRLoginManager:
                 logger.warning(f"[qr_manager] on_state lỗi: {e}")
         return snap
 
-    def start(self, max_attempts: Optional[int] = None, stop_event=None, force: bool = False) -> Dict[str, Any]:
+    def start(
+        self,
+        max_attempts: Optional[int] = None,
+        stop_event=None,
+        force: bool = False,
+        owner_user_id: str = "",
+        session_id: str = "",
+        prefix: str = "",
+        allow_claim_unowned: bool = False,
+    ) -> Dict[str, Any]:
         if max_attempts is None:
             try:
                 max_attempts = max(1, min(20, int(os.environ.get("QR_MAX_ATTEMPTS", "2"))))
             except Exception:
                 max_attempts = 2
+
+        clean_owner = str(owner_user_id or "").strip()
+        clean_sid = str(session_id or "").strip() or os.urandom(8).hex()
+        clean_prefix = str(prefix or "").strip()[:5]
 
         with self._lock:
             is_active = bool(
@@ -202,7 +232,11 @@ class QRLoginManager:
                 and self._thread.is_alive()
                 and self._state.get("status") in self._ACTIVE_STATES
             )
-            if is_active and not force:
+            cur_owner = str(self._state.get("owner_user_id") or "").strip()
+            if is_active and clean_owner and cur_owner and cur_owner != clean_owner:
+                raise RuntimeError("Server đang có người dùng khác quét QR. Vui lòng thử lại sau ít giây!")
+
+            if is_active and not force and (not clean_owner or cur_owner == clean_owner):
                 snap = dict(self._state)
                 cb = self._on_state
             else:
@@ -221,10 +255,12 @@ class QRLoginManager:
                     "max_attempts": max_attempts,
                     "updated_at": int(time.time()),
                     "account": None,
+                    "owner_user_id": clean_owner,
+                    "session_id": clean_sid,
                 })
                 t = threading.Thread(
                     target=self._run_worker,
-                    args=(max_attempts, local_cancel, stop_event, my_seq),
+                    args=(max_attempts, local_cancel, stop_event, my_seq, clean_owner, clean_prefix, allow_claim_unowned),
                     name=f"qr-login-worker-{my_seq}",
                     daemon=True,
                 )
@@ -271,7 +307,16 @@ class QRLoginManager:
 
         return _CombinedEvent()
 
-    def _run_worker(self, max_attempts: int, local_cancel: threading.Event, stop_event, my_seq: int) -> None:
+    def _run_worker(
+        self,
+        max_attempts: int,
+        local_cancel: threading.Event,
+        stop_event,
+        my_seq: int,
+        owner_user_id: str = "",
+        custom_prefix: str = "",
+        allow_claim_unowned: bool = False,
+    ) -> None:
         combined = self._make_combined_stop(local_cancel, stop_event)
         try:
             for attempt in range(1, max_attempts + 1):
@@ -380,12 +425,32 @@ class QRLoginManager:
                             return
                     continue
 
-                entry = _save_qr_account(result)
+                try:
+                    entry = _save_qr_account(
+                        result,
+                        owner_user_id=owner_user_id,
+                        custom_prefix=custom_prefix,
+                        allow_claim_unowned=allow_claim_unowned,
+                    )
+                except PermissionError as perm_err:
+                    _cleanup_qr_files()
+                    self._emit(
+                        include_img=True,
+                        expected_seq=my_seq,
+                        status="error",
+                        msg=str(perm_err),
+                        img=None,
+                        code=None,
+                        account=None,
+                    )
+                    return
+
                 _cleanup_qr_files()
                 acct_public = {
                     "uid": entry.get("author_id"),
                     "username": entry.get("username") or "Zalo User",
                     "prefix": entry.get("prefix") or ",",
+                    "owner_user_id": entry.get("owner_user_id") or "",
                 }
                 self._emit(
                     include_img=True,
